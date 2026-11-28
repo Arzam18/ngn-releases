@@ -140,6 +140,30 @@ GOAMD64=v3 go build -trimpath -ldflags "-X main.releaseVersion=0.4.0" -o ngn .
 GOOS=windows GOARCH=amd64 GOAMD64=v3 go build -trimpath -ldflags "-X main.releaseVersion=0.4.0" -o ngn.exe .
 ```
 
+### Android ARM64 NEON
+
+The Android build uses Go's native `android/arm64` target with `CGO_ENABLED=0`;
+no Android NDK or C/C++ runtime is required. NGN's ARM64 kernel backend uses
+ARMv8-A Advanced SIMD (NEON) for NNUE accumulator row updates and output dot
+products. The portable Go kernels remain available with `-tags purego` and for
+race builds. The current signed-int16 NNUE arithmetic does not use SDOT/UDOT, so
+this target is NEON rather than a claimed DotProd implementation.
+
+The release source archive omits the 9,463,428-byte embedded network file. The
+Android build script retrieves the exact release-pinned network and verifies
+its SHA-256 before compiling; the network is embedded into the executable and
+is not distributed as a sidecar.
+
+```sh
+bash scripts/build-android-arm64.sh
+```
+
+This produces `build/ngn-0.4.0-android-arm64-neon`. The complete GitHub Actions
+workflow is `.github/workflows/android-arm64.yml`. It first executes NEON-vs-Go
+differential tests on a native ARM64 runner, then uploads an engine-only artifact
+after checking the linked NEON disassembly, Android PIE format, and 16 KiB ELF
+segment alignment.
+
 For byte-identical builds from checkouts with different publication histories,
 set `GOFLAGS=-buildvcs=false`; source archives contain no VCS metadata.
 Use the same Go version, CGO setting and bundled `default.pgo` for comparisons.
