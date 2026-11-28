@@ -108,6 +108,19 @@ func TestNGNN16NEONKernelsMatchGo(t *testing.T) {
 	}
 }
 
+func TestNGNN16NEONDotClampBoundaries(t *testing.T) {
+	acc := make([]int16, 16)
+	weights := make([]int16, 16)
+	accValues := [...]int16{-32768, -256, -1, 0, 1, 2, 127, 254, 255, 256, 257, 1024, 32767, -32767, 128, 250}
+	weightValues := [...]int16{-32768, 32767, -1, 1, -32768, 32767, -12345, 23456, -32768, 32767, -1, 1, -32768, 32767, -30000, 30000}
+	copy(acc, accValues[:])
+	copy(weights, weightValues[:])
+
+	if got, want := ngnn16Dot(acc, weights), compactDotGo(acc, weights); got != want {
+		t.Fatalf("compact dot clamp boundaries: got %d, want %d", got, want)
+	}
+}
+
 func compactDotGo(acc, weights []int16) int64 {
 	var sum int64
 	for i, value := range acc {
