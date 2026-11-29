@@ -1,10 +1,16 @@
 # NGN
 
-NGN is a UCI chess engine written in Go by Bryan Ehrlich. It brings together
-the best published techniques from the open-source engines we know of,
-implemented in NGN's own code, and it is pushing toward the state of the art.
-Version 0.4.0 plays with an NGN-trained network embedded in the executable; no
-sidecar is needed.
+NGN is a UCI chess engine written in Go by every LLM released since 2025, at
+the request of Bryan Ehrlich. It started as an LLM benchmark and has become a
+serious attempt at a top-10 chess engine and the top chess engine written in
+Go. It brings together the best published techniques from the open-source
+engines we know of, implemented in NGN's own code. Version 0.4.0 plays with an
+NGN-trained network embedded in the executable; no sidecar is needed.
+
+**How we're doing (November 29, 2026):** on the CCRL 40/15 single-CPU list, the
+top 10 starts at 3610. NGN 0.4.0 is provisionally 3533 ±77 from 30 games: about
+62nd, and roughly 77 Elo short of the top 10. Among engines written in Go it is
+provisionally first, ahead of Rodent V 1.2 at 3469 ±18.
 
 ## Strength
 
