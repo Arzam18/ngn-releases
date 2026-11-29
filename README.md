@@ -1,19 +1,37 @@
 # NGN
 
-NGN is a UCI chess engine written in Go by Bryan Ehrlich. Version 0.4.0 plays
-with an NGN-trained network embedded in the executable; no sidecar is needed.
+NGN is a UCI chess engine written in Go by Bryan Ehrlich. It brings together
+the best published techniques from the open-source engines we know of,
+implemented in NGN's own code, and it is pushing toward the state of the art.
+Version 0.4.0 plays with an NGN-trained network embedded in the executable; no
+sidecar is needed.
 
 ## Strength
 
-**Official rating: CCRL 40/15.** NGN 0.3.0 (1 CPU) is rated **3411 ±37** from
-133 games on the list computed November 7, 2026
+**CCRL 40/15.** NGN 0.4.0 (1 CPU) is listed at **3533 ±77** from its first 30
+games on the list computed November 27, 2026
+([engine page](https://computerchess.org.uk/ccrl/4040/cgi/engine_details.cgi?print=Details&each_game=0&eng=NGN%200.4.0%2064-bit)).
+That is provisional; CCRL ranks an entry once it has 200 games. NGN 0.3.0
+(1 CPU) is ranked **#129 at 3424 ±30** from 205 games
 ([engine page](https://computerchess.org.uk/ccrl/4040/cgi/engine_details.cgi?print=Details&each_game=0&eng=NGN%200.3.0%2064-bit)).
-NGN is not yet on the CCRL Blitz list. 0.4.0 has been submitted for testing.
+NGN is not yet on the CCRL Blitz list.
+
+**Where that is.** Counting each engine once, by its best version, 3533 would
+place NGN about 62nd among single-CPU engines on the 40/15 list (about 72nd
+counting multi-CPU builds). That is roughly 2020's state of the art: on the same
+list Stockfish 11 (January 2020) is 3492 and Stockfish 12 (September 2020, the
+first Stockfish with an NNUE network) is 3542. We're still pushing.
+
+**Go.** We think NGN has passed Rodent V as the strongest chess engine written
+in Go. On the November 27 list, NGN 0.4.0's 3533 is the highest rating of any
+Go engine, ahead of Rodent V 1.2 at 3469 ±18; with 30 games the margin is still
+wide. None of the engines rated above NGN is written in Go, as far as their
+published sources show.
 
 **0.4.0 against earlier NGN (our own testing, 10+0.1, one thread):** +222
 [+196, +248] Elo against 0.3.0 over 1,000 games, and +104 [+68, +140] against
-the October 19 development build over 385 games. Self-play gains usually shrink
-on CCRL; until 0.4.0 is rated, our guess for it on 40/15 is roughly 3450-3550.
+the October 19 development build over 385 games. Before CCRL tested it, our
+estimate for 0.4.0 on 40/15 was roughly 3450-3550.
 
 **Earlier Blitz estimate, October 19 development build: about 3580 CCRL Blitz
 (8 threads).** This is our own measurement, not an official rating. A 320-game
@@ -25,7 +43,7 @@ anchors stopped early at 368 games, at 3629 [3593, 3665].
 For scale: CCRL 40/15 ratings run lower than Blitz ratings (the top of each
 list, Stockfish 19, is 3650 on 40/15 and 3803 on Blitz). The same kind of local
 calibration put 0.3.0 at 3462 against CCRL Blitz 1CPU anchors, and CCRL 40/15
-rated it 3411.
+now rates it 3424.
 
 ## 0.4.0 contents
 
