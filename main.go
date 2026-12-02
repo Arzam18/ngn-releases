@@ -56,7 +56,11 @@ func run(args []string, input io.Reader, output, errorOutput io.Writer) int {
 		return 2
 	}
 	if *showBuildInfo {
-		if err := json.NewEncoder(output).Encode(currentBuildInfo()); err != nil {
+		info, err := currentBuildInfo()
+		if err == nil {
+			err = json.NewEncoder(output).Encode(info)
+		}
+		if err != nil {
 			fmt.Fprintf(errorOutput, "ngn: build info: %v\n", err)
 			return 2
 		}

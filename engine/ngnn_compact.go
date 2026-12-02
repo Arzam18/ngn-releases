@@ -116,15 +116,23 @@ func (s *ngnn1State) pushCompact(depth int, delta ngnn1Delta, pos *Position) {
 	s.frames[depth] = ngnn1Frame{slot: depth, compact: child}
 	parent := s.frames[depth-1].compact
 	if delta.refreshMask == 0 && delta.removes == 1 && delta.adds == 1 {
-		ngnn16MovePair(child, parent,
-			n.row(int(delta.remove[0][0])), n.row(int(delta.add[0][0])),
-			n.row(int(delta.remove[1][0])), n.row(int(delta.add[1][0])))
+		removeUs, addUs := n.row(int(delta.remove[0][0])), n.row(int(delta.add[0][0]))
+		removeThem, addThem := n.row(int(delta.remove[1][0])), n.row(int(delta.add[1][0]))
+		if ngnn16UseAVX2Pairs && (n.version == 3 || n.paired != nil) && n.hidden%32 == 0 {
+			ngnn16MovePairAVX2(child, parent, removeUs, addUs, removeThem, addThem)
+		} else {
+			ngnn16MovePair(child, parent, removeUs, addUs, removeThem, addThem)
+		}
 		return
 	}
 	if delta.refreshMask == 0 && delta.removes == 2 && delta.adds == 1 {
-		ngnn16CapturePair(child, parent,
-			n.row(int(delta.remove[0][0])), n.row(int(delta.remove[0][1])), n.row(int(delta.add[0][0])),
-			n.row(int(delta.remove[1][0])), n.row(int(delta.remove[1][1])), n.row(int(delta.add[1][0])))
+		removeUs, captureUs, addUs := n.row(int(delta.remove[0][0])), n.row(int(delta.remove[0][1])), n.row(int(delta.add[0][0]))
+		removeThem, captureThem, addThem := n.row(int(delta.remove[1][0])), n.row(int(delta.remove[1][1])), n.row(int(delta.add[1][0]))
+		if ngnn16UseAVX2Pairs && (n.version == 3 || n.paired != nil) && n.hidden%32 == 0 {
+			ngnn16CapturePairAVX2(child, parent, removeUs, captureUs, addUs, removeThem, captureThem, addThem)
+		} else {
+			ngnn16CapturePair(child, parent, removeUs, captureUs, addUs, removeThem, captureThem, addThem)
+		}
 		return
 	}
 	for p := 0; p < 2; p++ {
@@ -168,27 +176,54 @@ func (s *ngnn1State) cachedRefreshCompact(p int, context ngnn3Context, pos *Posi
 	if p == 1 {
 		color = Black
 	}
-	for piece := WhitePawn; piece <= BlackKing; piece++ {
-		before, after := entry.pieces[piece], pos.Board.pieces[piece]
-		removed, added := before&^after, after&^before
-		for removed != 0 && added != 0 {
-			r := context.feature(ngnn1Feature(piece, Square(bitScanForward(removed)), color))
-			a := context.feature(ngnn1Feature(piece, Square(bitScanForward(added)), color))
-			ngnn16MoveRows(entry.compact, entry.compact, n.row(r), n.row(a))
-			removed &= removed - 1
-			added &= added - 1
-		}
-		for ; removed != 0; removed &= removed - 1 {
-			feature := context.feature(ngnn1Feature(piece, Square(bitScanForward(removed)), color))
-			ngnn16SubRow(entry.compact, n.row(feature))
-		}
-		for ; added != 0; added &= added - 1 {
-			feature := context.feature(ngnn1Feature(piece, Square(bitScanForward(added)), color))
-			ngnn16AddRow(entry.compact, n.row(feature))
+	if ngnn16UseAVX512 {
+		n.refreshCompactRows(entry, &pos.Board, context, color)
+	} else {
+		for piece := WhitePawn; piece <= BlackKing; piece++ {
+			before, after := entry.pieces[piece], pos.Board.pieces[piece]
+			removed, added := before&^after, after&^before
+			for removed != 0 && added != 0 {
+				r := context.feature(ngnn1Feature(piece, Square(bitScanForward(removed)), color))
+				a := context.feature(ngnn1Feature(piece, Square(bitScanForward(added)), color))
+				ngnn16MoveRows(entry.compact, entry.compact, n.row(r), n.row(a))
+				removed &= removed - 1
+				added &= added - 1
+			}
+			for ; removed != 0; removed &= removed - 1 {
+				feature := context.feature(ngnn1Feature(piece, Square(bitScanForward(removed)), color))
+				ngnn16SubRow(entry.compact, n.row(feature))
+			}
+			for ; added != 0; added &= added - 1 {
+				feature := context.feature(ngnn1Feature(piece, Square(bitScanForward(added)), color))
+				ngnn16AddRow(entry.compact, n.row(feature))
+			}
 		}
 	}
 	entry.pieces = pos.Board.pieces
 	copy(dst, entry.compact)
+}
+
+// Use one assembly call per changed refresh entry. A square supplies at most
+// one row to each list; the old and new boards each have at most 64 pieces.
+func (n *NGNN1Network) refreshCompactRows(entry *ngnn3CacheEntry, board *Bitboard, context ngnn3Context, color Color) {
+	var removed, added [64]*int16
+	var nr, na int
+	for piece := WhitePawn; piece <= BlackKing; piece++ {
+		before, after := entry.pieces[piece], board.pieces[piece]
+		for diff := before &^ after; diff != 0; diff &= diff - 1 {
+			feature := context.feature(ngnn1Feature(piece, Square(bitScanForward(diff)), color))
+			removed[nr] = &n.row(feature)[0]
+			nr++
+		}
+		for diff := after &^ before; diff != 0; diff &= diff - 1 {
+			feature := context.feature(ngnn1Feature(piece, Square(bitScanForward(diff)), color))
+			added[na] = &n.row(feature)[0]
+			na++
+		}
+	}
+	if nr+na != 0 {
+		ngnn16RefreshRowsAVX512(entry.compact, removed[:nr], added[:na])
+	}
 }
 
 func (s *ngnn1State) evaluatePosition(depth int, pos *Position, n *NGNN1Network) int {
@@ -202,6 +237,12 @@ func (s *ngnn1State) evaluatePosition(depth int, pos *Position, n *NGNN1Network)
 		us, them = them, us
 	}
 	bucket := n.bucket(pos)
+	if n.paired != nil {
+		return n.paired.evaluateCompact(us, them, bucket)
+	}
+	if n.head7 != nil {
+		return ngnn7EvaluateCompact(&n.head7[bucket], us, them)
+	}
 	start := bucket * 2 * n.hidden
 	sum := ngnn16OutputSmall(us, them, n.output[start:start+2*n.hidden])
 	bias := n.outputBias

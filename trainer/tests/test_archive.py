@@ -95,6 +95,28 @@ class ArchiveTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 canonical_records(bad)
 
+    def test_packed_word_boundaries_and_legacy_popcount(self):
+        rows = []
+        expected = []
+        for count in (2, 15, 16, 17, 31, 32):
+            squares = np.asarray([*range(count - 1), 63], dtype=np.uint8)
+            pieces = np.asarray([5, *([0, 10] * 15)[:count - 2], 11], dtype=np.uint8)
+            original = encode_record(Position(squares, pieces, 0), score=-count, result=2)
+            record = archive_fixture(original)
+            if count % 2:
+                record["pieces"][count // 2] |= 0xD0  # A king in padding is ignored.
+            record["pieces"][(count + 1) // 2:] = 0xFF
+            rows.append(record)
+            expected.append(bytes(original)[:27] + b"\0" * 5)
+        fixture = np.asarray(rows, dtype=ARCHIVE_DTYPE)
+        self.assertEqual(canonical_records(fixture).tobytes(), b"".join(expected))
+        with patch("trainer.archive._BITWISE_COUNT", None):
+            self.assertEqual(canonical_records(fixture).tobytes(), b"".join(expected))
+
+        fixture[-1]["pieces"][-1] = 0xDD  # Duplicate an occupied black king in word two.
+        with self.assertRaisesRegex(ValueError, "exactly one king"):
+            canonical_records(fixture)
+
     def test_split_counts_global_duplicate_exclusion_seed_and_tails(self):
         source = random_records(256, np.random.default_rng(731))
         records = np.asarray([archive_fixture(record) for record in source], dtype=ARCHIVE_DTYPE)

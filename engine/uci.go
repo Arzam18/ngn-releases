@@ -32,6 +32,8 @@ type uciSearchSession struct {
 	cancelled         chan struct{}
 	resultOnce        sync.Once
 	threadReceiptOnce sync.Once
+	holdBestMove      bool
+	ponderHit         chan struct{}
 
 	receivedAt        time.Time
 	params            SearchParams
@@ -70,6 +72,17 @@ func (s *uciSearchSession) isCancelled() bool {
 
 func (s *uciSearchSession) suppressOutput() {
 	s.suppress.Store(true)
+}
+
+// Wait after search and setup have released their resources. For infinite
+// searches ponderHit is nil, so only cancellation can release the result.
+func (s *uciSearchSession) waitForBestMove() {
+	if s.holdBestMove {
+		select {
+		case <-s.cancelled:
+		case <-s.ponderHit:
+		}
+	}
 }
 
 type uciSessionWriter struct {
@@ -123,6 +136,10 @@ type UCIEngine struct {
 	researchEvaluatorLocked bool
 	ownBook                 bool
 	embeddedNet             *NGNN1Network
+	advertiseTunables       bool
+
+	// Set by tests before use to observe the receive on a session's done channel.
+	beforeSearchDone func(*uciSearchSession, <-chan struct{})
 }
 
 const defaultUCIMoveOverheadMilliseconds = 100
@@ -186,6 +203,7 @@ func NewUCIEngine() *UCIEngine {
 		researchEvaluatorLocked: true,
 		ownBook:                 false,
 		startupOwnBook:          false,
+		advertiseTunables:       os.Getenv("NGN_TUNABLES") == "1",
 	}
 }
 
@@ -343,6 +361,22 @@ func (uci *UCIEngine) handleCommand(command string, output io.Writer) (quit bool
 		uci.handleDebug(args, output)
 	case "isready":
 		uci.handleIsReady(output)
+	case "getoption":
+		uci.joinSearch(true)
+		if len(args) >= 2 && strings.EqualFold(args[0], "name") {
+			name := strings.Join(args[1:], " ")
+			if reportEmbeddedNetSHA256 && strings.EqualFold(name, "EvalFileSHA256") {
+				uci.sendUCIMessage(output, "info string option current: EvalFileSHA256 = "+DefaultNetSHA256)
+				return
+			}
+			for _, p := range TunableSearchParams {
+				if strings.EqualFold(p.Name, name) {
+					uci.sendUCIMessage(output, fmt.Sprintf("info string option current: %s = %d", p.Name, *p.Ptr))
+					return
+				}
+			}
+		}
+		uci.sendUCIMessage(output, "info string error getoption requires a numeric search option name")
 	case "setoption":
 		uci.handleSetOption(args, output)
 	case "register":
@@ -358,7 +392,7 @@ func (uci *UCIEngine) handleCommand(command string, output io.Writer) (quit bool
 	case "ponderhit":
 		uci.handlePonderHit(output)
 	case "eval":
-		uci.handleEvalDiagnostic(output)
+		uci.handleEvalDiagnostic(output, len(args) == 1 && args[0] == "file")
 	case "quit":
 		uci.handleQuit(output)
 		return true
@@ -391,11 +425,23 @@ func (uci *UCIEngine) handleUCI(output io.Writer) {
 	uci.sendUCIMessage(output, fmt.Sprintf("option name W2ScoreTime type spin default %d min 0 max 1", acceptedOptionDefaults["W2ScoreTime"]))
 	uci.sendUCIMessage(output, fmt.Sprintf("option name OwnBook type check default %t", ownBookDefault))
 	uci.sendUCIMessage(output, fmt.Sprintf("option name EvalFile type string default %s", evalFileDefault))
+	if !reportEmbeddedNetSHA256 {
+		uci.sendUCIMessage(output, "option name EvalSpec type string default <empty>")
+	}
+	if sf17Available {
+		uci.sendUCIMessage(output, "option name EvalScalePct type string default "+sf17DefaultScalePct)
+		uci.sendUCIMessage(output, "option name EvalPost type combo default raw var raw var sf17")
+	}
 	uci.sendUCIMessage(output, fmt.Sprintf("option name UseNNUE type check default %t", useNNUEDefault))
 
-	// Tunable search parameters (for SPSA / manual A/B; defaults == shipped values).
-	for _, p := range TunableSearchParams {
-		uci.sendUCIMessage(output, fmt.Sprintf("option name %s type spin default %d min %d max %d", p.Name, p.Def, p.Min, p.Max))
+	// Search tunables are always settable. Advertise them for diagnostics on request.
+	if uci.advertiseTunables {
+		for _, p := range TunableSearchParams {
+			uci.sendUCIMessage(output, fmt.Sprintf("option name %s type spin default %d min %d max %d", p.Name, p.Def, p.Min, p.Max))
+		}
+	}
+	if reportEmbeddedNetSHA256 && evalFileDefault == DefaultNetName {
+		uci.sendUCIMessage(output, "info string option default: EvalFileSHA256 = "+DefaultNetSHA256)
 	}
 
 	uci.sendUCIMessage(output, "uciok")
@@ -513,6 +559,16 @@ func (uci *UCIEngine) handleSetOption(args []string, output io.Writer) {
 	case "evalfile":
 		uci.handleEvalFileOption(optionValue, output)
 		return
+	case "evalspec":
+		if !reportEmbeddedNetSHA256 {
+			uci.handleEvalSpecOption(optionValue, output)
+			return
+		}
+	case "evalscalepct", "evalpost":
+		if sf17Available {
+			uci.handleSF17Option(strings.ToLower(optionName), optionValue, output)
+			return
+		}
 	case "usennue":
 		uci.handleUseNNUEOption(optionValue, output)
 		return
@@ -520,9 +576,20 @@ func (uci *UCIEngine) handleSetOption(args []string, output io.Writer) {
 		if isTunableParam(optionName) {
 			uci.joinSearch(true)
 			oldQChecks := W2QChecks
+			oldProbCut, oldFailSoft := ProbCutV2, FailSoft
+			oldNNUERule50, oldCorrBoundGuard := NNUERule50, CorrBoundGuard
+			oldEvalStackRaw, oldTTRule50Guard, oldQPVTTCut, oldQNoStalemate := EvalStackRaw, TTRule50Guard, QPVTTCut, QNoStalemate
+			oldMaterialScale, oldMaterialBase, oldMaterialDivisor := W2MaterialScale, W2MaterialBase, W2MaterialDivisor
+			oldSelectivity := searchSelectivitySettings()
 			setTunableParam(optionName, optionValue)
-			if W2QChecks != oldQChecks {
-				// Main-search bounds also depend on the horizon move policy.
+			if W2MaterialScale != oldMaterialScale || W2MaterialBase != oldMaterialBase || W2MaterialDivisor != oldMaterialDivisor ||
+				NNUERule50 != oldNNUERule50 || CorrBoundGuard != oldCorrBoundGuard {
+				// Bounds and correction histories depend on the evaluation and learning policies.
+				uci.searcher.NewGame()
+			} else if W2QChecks != oldQChecks || ProbCutV2 != oldProbCut || FailSoft != oldFailSoft || searchSelectivitySettings() != oldSelectivity ||
+				EvalStackRaw != oldEvalStackRaw || TTRule50Guard != oldTTRule50Guard || QPVTTCut != oldQPVTTCut || QNoStalemate != oldQNoStalemate {
+				// These options change the bounds that can be stored in the TT.
+				// Discard bounds and ordering hints from the previous search policy.
 				uci.searcher.ClearHash()
 			}
 		}
@@ -530,6 +597,14 @@ func (uci *UCIEngine) handleSetOption(args []string, output io.Writer) {
 
 	if uci.debugMode {
 		fmt.Fprintf(output, "info string option set: %s = %s\n", optionName, optionValue)
+	}
+}
+
+func searchSelectivitySettings() [13]int {
+	return [13]int{
+		nmpAllNodes, nmpSurplus, nmpSurplusDivisor, nmpSurplusCap, nmpVerifyDepth,
+		iirV2, iirV2TTDepthOffset, multiCut, multiCutCutReduction, multiCutTTReduction,
+		razor, razorMargin, razorMaxDepth,
 	}
 }
 
@@ -666,7 +741,16 @@ type SearchParams struct {
 }
 
 func parseSearchParams(args []string) SearchParams {
+	params, _ := parseUCIGo(args)
+	return params
+}
+
+// The explicit infinite token controls result publication independently of
+// the clock mode, which is also infinite for fixed-node and unqualified go.
+func parseUCIGo(args []string) (SearchParams, bool) {
 	params := SearchParams{}
+	explicitInfinite := false
+	mateDepth := 0
 	for i := 0; i < len(args); i++ {
 		switch args[i] {
 		case "depth":
@@ -727,9 +811,21 @@ func parseSearchParams(args []string) SearchParams {
 			}
 		case "infinite":
 			params.Infinite = true
+			explicitInfinite = true
 		case "ponder":
 			params.Ponder = true
+		case "mate":
+			// "mate N" (find a mate in N moves) runs as a 2N-ply depth limit unless a depth is also given.
+			if i+1 < len(args) {
+				if value, err := strconv.Atoi(args[i+1]); err == nil && value > 0 {
+					mateDepth = 2 * value
+				}
+				i++
+			}
 		}
+	}
+	if params.Depth == 0 && mateDepth > 0 {
+		params.Depth = mateDepth
 	}
 
 	// Fixed-node searches retain the one-thread policy: without another limit,
@@ -738,10 +834,14 @@ func parseSearchParams(args []string) SearchParams {
 		params.WhiteTime == 0 && params.BlackTime == 0 {
 		params.Infinite = true
 	}
-	return params
+	// A bare "go" (no limit at all) searches until "stop", as UCI expects; it used to answer at once with no search.
+	if params.Nodes == 0 && params.Depth == 0 && params.MoveTime == 0 && params.WhiteTime == 0 && params.BlackTime == 0 {
+		params.Infinite = true
+	}
+	return params, explicitInfinite
 }
 
-func (uci *UCIEngine) beginSearchSession(receivedAt time.Time, params SearchParams) (*uciSearchSession, bool) {
+func (uci *UCIEngine) beginSearchSession(receivedAt time.Time, params SearchParams, explicitInfinite bool) (*uciSearchSession, bool) {
 	uci.lifecycleMu.Lock()
 	defer uci.lifecycleMu.Unlock()
 	if uci.activeSearch != nil {
@@ -759,6 +859,7 @@ func (uci *UCIEngine) beginSearchSession(receivedAt time.Time, params SearchPara
 		id:                uci.nextSearchID,
 		done:              make(chan struct{}),
 		cancelled:         make(chan struct{}),
+		holdBestMove:      explicitInfinite || params.Ponder,
 		receivedAt:        receivedAt,
 		params:            params,
 		rootSource:        uci.position,
@@ -770,6 +871,9 @@ func (uci *UCIEngine) beginSearchSession(receivedAt time.Time, params SearchPara
 		copyPosition:      uci.copyPosition,
 		ownBook:           uci.ownBook,
 		configuredThreads: uci.searcher.ThreadCount(),
+	}
+	if params.Ponder && !explicitInfinite {
+		session.ponderHit = make(chan struct{})
 	}
 	uci.activeSearch = session
 	uci.searchState = uciSearchPrepared
@@ -809,8 +913,8 @@ func (uci *UCIEngine) isSearching() bool {
 func (uci *UCIEngine) handleGo(args []string, output io.Writer) {
 	receivedAt := uci.nowTime()
 	uci.debugLogger.Printf("handleGo called with args: %v", args)
-	params := parseSearchParams(args)
-	session, accepted := uci.beginSearchSession(receivedAt, params)
+	params, explicitInfinite := parseUCIGo(args)
+	session, accepted := uci.beginSearchSession(receivedAt, params, explicitInfinite)
 	if !accepted {
 		uci.debugLogger.Println("Already searching, returning")
 		if uci.debugMode {
@@ -1068,6 +1172,11 @@ func (uci *UCIEngine) searchSession(session *uciSearchSession, output io.Writer,
 		uci.debugLogger.Printf("SearchIterativeDeepeningWithCallback completed: depth=%d, bestMove=%v, bestScore=%d, nodes=%d",
 			info.Depth, info.BestMove, info.BestScore, info.Nodes)
 
+		// A node limit can interrupt a depth before its progress callback.
+		if params.Nodes > 0 {
+			uci.sendUCIMessage(output, fmt.Sprintf("info nodes %d", info.Nodes))
+		}
+
 		// RT1: end-of-search counter dump (behind `debug on`). Surfaces the search
 		// statistics already tracked in SearchInfo so pruning behaviour is visible in
 		// real searches — e.g. watch nmcut to confirm null-move pruning actually fires.
@@ -1116,6 +1225,16 @@ func (uci *UCIEngine) searchSession(session *uciSearchSession, output io.Writer,
 				info.AspFailLows, info.AspFailHighs, info.AspAbandoned, info.RootBestMoveChanges,
 				info.IIDSearches, info.SingularTries, info.SingularExtensions, info.ExtBudgetClamps,
 				info.CheckExtensions, info.RecaptureExtensions, info.PassedPawnExtensions))
+			uci.sendUCIMessage(output, fmt.Sprintf("info string sd_count old %d new %d entered %d",
+				info.LegacyNodes, info.LegalChildren, info.ChildPositionsEntered))
+			uci.sendUCIMessage(output, fmt.Sprintf("info string sd_ext counted %d applied %d check %d passed %d singular %d clamped %d",
+				info.ExtensionPlies, info.AppliedExtensionPlies, info.CheckExtensions, info.PassedPawnExtensions, info.SingularExtensions, info.ExtBudgetClamps))
+			uci.sendUCIMessage(output, fmt.Sprintf("info string sd_selectivity iir %d", info.IIRReductions))
+			corr := info.CorrectionUpdates
+			uci.sendUCIMessage(output, fmt.Sprintf("info string sd_corr exact_down %d exact_up %d lower_down %d lower_up %d upper_down %d upper_up %d suppressed %d",
+				corr[Exact][0], corr[Exact][1], corr[LowerBound][0], corr[LowerBound][1], corr[UpperBound][0], corr[UpperBound][1], info.CorrectionSuppressed))
+			uci.sendUCIMessage(output, fmt.Sprintf("info string sd_improving differences %d", info.ImprovingDifferences))
+			uci.sendUCIMessage(output, fmt.Sprintf("info string sd_qstale probes %d stalemates %d", info.QStalemateProbes, info.QStalemates))
 		}
 
 		// Use final result from search
@@ -1132,6 +1251,7 @@ func (uci *UCIEngine) searchSession(session *uciSearchSession, output io.Writer,
 }
 
 func (uci *UCIEngine) publishSearchFailure(session *uciSearchSession, output io.Writer, recovered any) {
+	session.waitForBestMove()
 	session.resultOnce.Do(func() {
 		session.outputMu.Lock()
 		defer session.outputMu.Unlock()
@@ -1144,6 +1264,7 @@ func (uci *UCIEngine) publishSearchFailure(session *uciSearchSession, output io.
 }
 
 func (uci *UCIEngine) publishSearchResult(session *uciSearchSession, output io.Writer, bestMove Move, bestScore int) {
+	session.waitForBestMove()
 	session.resultOnce.Do(func() {
 		session.outputMu.Lock()
 		defer session.outputMu.Unlock()
@@ -1205,7 +1326,19 @@ func (uci *UCIEngine) joinSearch(suppress bool) {
 		return
 	}
 	uci.stopSearchSession(session, suppress)
-	<-session.done
+	uci.waitSearchDone(session)
+}
+
+func (uci *UCIEngine) waitSearchDone(session *uciSearchSession) {
+	<-observeSearchDone(session, session.done, uci.beforeSearchDone)
+}
+
+// Return the observed channel as the operand of the join receive.
+func observeSearchDone(session *uciSearchSession, done <-chan struct{}, observe func(*uciSearchSession, <-chan struct{})) <-chan struct{} {
+	if observe != nil {
+		observe(session, done)
+	}
+	return done
 }
 
 // stopSearchSession applies cancellation only while session is still the active
@@ -1225,9 +1358,20 @@ func (uci *UCIEngine) stopSearchSession(session *uciSearchSession, suppress bool
 	return true
 }
 
-// handlePonderHit handles ponderhit command
-func (uci *UCIEngine) handlePonderHit(output io.Writer) {
-	// TODO: Implement pondering support
+// The clock was set at go receipt. A hit allows publication when that search
+// returns, including when it already finished.
+func (uci *UCIEngine) handlePonderHit(_ io.Writer) {
+	uci.lifecycleMu.Lock()
+	defer uci.lifecycleMu.Unlock()
+	session := uci.activeSearch
+	if session == nil || session.ponderHit == nil {
+		return
+	}
+	select {
+	case <-session.ponderHit:
+	default:
+		close(session.ponderHit)
+	}
 }
 
 // handleQuit handles the quit command

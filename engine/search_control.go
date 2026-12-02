@@ -500,7 +500,7 @@ func (e *SearchEngine) ExtractPVFromTT(pos *Position, firstMove Move, maxLength 
 	defer e.sessionMu.Unlock()
 	generation := mustAcquireHCEModelUse()
 	defer releaseHCEModelUse()
-	return extractPVFromTT(e.prepareTTGeneration(generation), pos, firstMove, maxLength)
+	return extractPVFromTT(e.prepareTTGeneration(generation), pos, firstMove, maxLength, e.selectedEvaluatorModel(generation).identity.backend)
 }
 
 // Compatibility wrappers retain the package API and its single default search

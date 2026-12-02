@@ -9,9 +9,6 @@ const (
 	INFINITY    = int(math.MaxInt32)
 	MATE_VALUE  = 30000
 	MATE_IN_MAX = MATE_VALUE - 1000
-
-	RAZORING_MARGIN    = 400 // DEAD (razoring removed): kept as documentation, not tuned
-	RAZORING_MAX_DEPTH = 3   // DEAD
 )
 
 // Tunable search parameters. These are var, not const, so the SPSA driver and
@@ -21,6 +18,14 @@ const (
 // TunableSearchParams below is the single source of truth tying each var to
 // its UCI name, default and spin range.
 var (
+	iirV2                   = 0
+	iirV2TTDepthOffset      = 1
+	multiCut                = 0
+	multiCutCutReduction    = 0
+	multiCutTTReduction     = 0
+	razor                   = 0
+	razorMargin             = 350
+	razorMaxDepth           = 2
 	T1104ContPlies          = 0
 	T1104Cuckoo             = 0
 	T1104PriorBonus         = 0
@@ -81,6 +86,34 @@ var (
 	tuneSoftIncrementPercent    = 80
 	tuneHardSoftMultiplier      = 4
 	tuneHardBankPercent         = 30
+	NodeCountOnce               = 0
+	LateExt                     = 0
+	CheckExtSEE                 = 0
+	CastleOrder                 = 0
+	ProbCutV2                   = 0
+	QEvasionOrder               = 0
+	FailSoft                    = 0
+	CorrBoundGuard              = 0
+	NNUERule50                  = 0
+	EvalStackRaw                = 0
+	TTRule50Guard               = 0
+	QPVTTCut                    = 0
+	QNoStalemate                = 0
+	RepSnapshot                 = 0
+)
+
+var (
+	lmrDepthPrune                = 0
+	lmrCutNode                   = 0
+	lmrTTCapture                 = 0
+	lmrHistFrac                  = 0
+	tuneLMRFutilityDepth         = 13
+	tuneLMRFutilityHistDivisor   = 32
+	tuneLMRHistoryPruneDepth     = 5
+	tuneLMRHistoryPruneSlope     = 350
+	tuneLMRQuietSEESlope         = 18
+	tuneLMRCaptureSEESlope       = 60
+	tuneLMRCaptureSEEHistDivisor = 32
 )
 
 // ASP_SCORE_DIV scales the aspiration init window by the previous score's
@@ -105,12 +138,34 @@ type TunableParam struct {
 // Min/Max bound both the spin advertisement and SPSA exploration; Def is the
 // shipped default (== the literal above).
 var TunableSearchParams = []TunableParam{
+	{"CorrBoundGuard", &CorrBoundGuard, 0, 0, 1},
+	{"NNUERule50", &NNUERule50, 0, 0, 1},
+	{"EvalStackRaw", &EvalStackRaw, 0, 0, 1},
+	{"TTRule50Guard", &TTRule50Guard, 0, 0, 100},
+	{"QPVTTCut", &QPVTTCut, 0, 0, 1},
+	{"QNoStalemate", &QNoStalemate, 0, 0, 1},
+	{"RepSnapshot", &RepSnapshot, 0, 0, 1},
+	{"NodeCountOnce", &NodeCountOnce, 0, 0, 1},
+	{"LateExt", &LateExt, 0, 0, 1},
+	{"CheckExtSEE", &CheckExtSEE, 0, 0, 1},
+	{"CastleOrder", &CastleOrder, 0, 0, 1},
+	{"ProbCutV2", &ProbCutV2, 0, 0, 1},
+	{"QEvasionOrder", &QEvasionOrder, 0, 0, 1},
+	{"FailSoft", &FailSoft, 0, 0, 1},
 	{"T1104ContPlies", &T1104ContPlies, 0, 0, 1},
 	{"W2QCapture", &W2QCapture, 0, 0, 1},
+	{"W2MaterialScale", &W2MaterialScale, 0, 0, 1},
+	{"W2MaterialBase", &W2MaterialBase, nnueStartingMaterial, 0, 32240},
+	{"W2MaterialDivisor", &W2MaterialDivisor, 2 * nnueStartingMaterial, 1, 40300},
 	{"T1104Cuckoo", &T1104Cuckoo, 0, 0, 1},
 	{"T1104CorrMore", &T1104CorrMore, 0, 0, 1},
 	{"W2NullVerify", &W2NullVerify, 0, 0, 1},
 	{"W2NullMargin", &W2NullMargin, 0, 0, 1},
+	{"NMPAllNodes", &nmpAllNodes, 0, 0, 1},
+	{"NMPSurplus", &nmpSurplus, 0, 0, 1},
+	{"NMPSurplusDivisor", &nmpSurplusDivisor, 200, 50, 500},
+	{"NMPSurplusCap", &nmpSurplusCap, 2, 0, 5},
+	{"NMPVerifyDepth", &nmpVerifyDepth, 14, 8, 24},
 	{"W2CorrMargin", &W2CorrMargin, 0, 0, 1},
 	{"W2QChecks", &W2QChecks, 0, 0, 1},
 	{"T1104LowPly", &T1104LowPly, 0, 0, 1},
@@ -122,6 +177,17 @@ var TunableSearchParams = []TunableParam{
 	{"LMRMoveThreshold", &LMR_MOVE_THRESHOLD, 2, 1, 8},
 	{"T1104LMRCaptures", &T1104_LMR_CAPTURES, 0, 0, 1},
 	{"T1104LMRFractional", &T1104_LMR_FRACTIONAL, 0, 0, 1},
+	{"LmrDepthPrune", &lmrDepthPrune, 0, 0, 1},
+	{"LMRCutNode", &lmrCutNode, 0, 0, 3},
+	{"LMRTTCapture", &lmrTTCapture, 0, 0, 1},
+	{"LMRHistFrac", &lmrHistFrac, 0, 0, 1},
+	{"LMRFutilityDepth", &tuneLMRFutilityDepth, 13, 1, 20},
+	{"LMRFutilityHistDivisor", &tuneLMRFutilityHistDivisor, 32, 8, 128},
+	{"LMRHistoryPruneDepth", &tuneLMRHistoryPruneDepth, 5, 1, 12},
+	{"LMRHistoryPruneSlope", &tuneLMRHistoryPruneSlope, 350, 100, 1500},
+	{"LMRQuietSEESlope", &tuneLMRQuietSEESlope, 18, 0, 100},
+	{"LMRCaptureSEESlope", &tuneLMRCaptureSEESlope, 60, 0, 250},
+	{"LMRCaptureSEEHistDivisor", &tuneLMRCaptureSEEHistDivisor, 32, 8, 128},
 	{"FutilityMargin", &FUTILITY_MARGIN, 101, 50, 160},
 	{"FutilityMaxDepth", &FUTILITY_MAX_DEPTH, 8, 1, 8},
 	{"ReverseFutilityMargin", &REVERSE_FUTILITY_MARGIN, 69, 40, 300},
@@ -154,6 +220,14 @@ var TunableSearchParams = []TunableParam{
 	{"NullMoveOffset", &tuneNullMoveOffset, 1, 0, 4},
 	{"IIRDepth", &tuneIIRDepth, 4, 2, 10},
 	{"IIRPhase", &tuneIIRPhase, 8, 0, 24},
+	{"IIRv2", &iirV2, 0, 0, 1},
+	{"IIRv2TTDepthOffset", &iirV2TTDepthOffset, 1, 0, 8},
+	{"MultiCut", &multiCut, 0, 0, 1},
+	{"MultiCutCutReduction", &multiCutCutReduction, 0, 0, 3},
+	{"MultiCutTTReduction", &multiCutTTReduction, 0, 0, 3},
+	{"Razor", &razor, 0, 0, 1},
+	{"RazorMargin", &razorMargin, 350, 150, 650},
+	{"RazorMaxDepth", &razorMaxDepth, 2, 1, 4},
 	{"IIDDepth", &tuneIIDDepth, 4, 2, 10},
 	{"IIDReduction", &tuneIIDReduction, 2, 1, 4},
 	{"SingularMarginDivisor", &tuneSingularMarginDivisor, 32, 8, 96},
@@ -295,6 +369,25 @@ func scoreFromTT(score int16, ply int) int {
 	return s
 }
 
+func failHighScore(score, beta int) int {
+	if FailSoft != 0 {
+		return score
+	}
+	return beta
+}
+
+// A reduced ProbCut result supports a cutoff, but cannot certify a mate distance.
+func probcutNonMateScore(score, probcutBeta int) int {
+	if abs(score) >= MATE_IN_MAX {
+		return probcutBeta
+	}
+	return score
+}
+
+func probcutCutoffScore(score, probcutBeta, beta int) int {
+	return failHighScore(probcutNonMateScore(score, probcutBeta), beta)
+}
+
 // seeNonLosingByMVV reports that a capture is provably non-losing (SEE >= 0)
 // from material values alone: capturing a piece worth at least as much as the
 // mover can never lose material, since the worst case is the immediate recapture
@@ -311,7 +404,7 @@ func seeNonLosingByMVV(move Move) bool {
 }
 
 // quietLMRReduction returns the final quiet reduction, including its cap.
-func quietLMRReduction(depth, legalTried int, isPV, improving bool, histScore int, nodeTTPv, killer bool) int {
+func quietLMRReduction(depth, legalTried int, isPV, improving bool, histScore int, nodeTTPv, killer bool, extra int) int {
 	d, m := depth, legalTried
 	if d > 63 {
 		d = 63
@@ -319,7 +412,7 @@ func quietLMRReduction(depth, legalTried int, isPV, improving bool, histScore in
 	if m > 63 {
 		m = 63
 	}
-	r := lmrTable[d][m]
+	r := lmrTable[d][m] + extra
 	if !isPV {
 		r++
 	}
@@ -362,17 +455,13 @@ func quietLMRReduction(depth, legalTried int, isPV, improving bool, histScore in
 // statScore = main + continuation + follow-up, with absent ancestors omitted.
 // Keep the table and every adjustment in 1/1024 ply until the final nearest-ply
 // rounding; in particular, do not quantize history to h1NormalizedLMRTerm.
-// The cut-node bump is experimental too; the legacy path has no such bump.
-func quietLMRFractionalReduction(depth, legalTried int, isPV, improving bool, statScore int, nodeTTPv, killer, cutNode bool) int {
+func quietLMRFractionalReduction(depth, legalTried int, isPV, improving bool, statScore int, nodeTTPv, killer bool, extra int) int {
 	d, m := min(depth, 63), min(legalTried, 63)
-	r := lmrFractionalTable[d][m]
+	r := lmrFractionalTable[d][m] + extra*lmrPly
 	if !isPV {
 		r += lmrPly
 	}
 	if !improving {
-		r += lmrPly
-	}
-	if cutNode {
 		r += lmrPly
 	}
 	if nodeTTPv {
@@ -388,9 +477,20 @@ func quietLMRFractionalReduction(depth, legalTried int, isPV, improving bool, st
 	return (r + lmrPly/2) / lmrPly
 }
 
+// quietMoveReduction is shared by the move-loop pruning estimate and the scout.
+func quietMoveReduction(depth, moveNumber int, isPV, improving bool, history int, nodeTTPv, killer bool, extra int, cutNode bool) int {
+	if T1104_LMR_FRACTIONAL != 0 || lmrHistFrac != 0 {
+		if T1104_LMR_FRACTIONAL != 0 && cutNode {
+			extra++
+		}
+		return quietLMRFractionalReduction(depth, moveNumber, isPV, improving, history, nodeTTPv, killer, extra)
+	}
+	return quietLMRReduction(depth, moveNumber, isPV, improving, history, nodeTTPv, killer, extra)
+}
+
 // lmrCaptureReduction stays below even the least-reduced eligible quiet at
 // this node. If that quiet is not reduced, the capture is not reduced either.
-func lmrCaptureReduction(pos *Position, move Move, history, depth, legalTried int, isPV, improving, nodeTTPv bool) int {
+func lmrCaptureReduction(pos *Position, move Move, history, depth, legalTried int, isPV, improving, nodeTTPv bool, cutExtra int) int {
 	if T1104_LMR_CAPTURES == 0 || !move.IsCapture() || history >= 0 ||
 		!SearchToggles.LMR || depth < LMR_FULL_DEPTH || legalTried <= LMR_MOVE_THRESHOLD {
 		return 0
@@ -399,7 +499,7 @@ func lmrCaptureReduction(pos *Position, move Move, history, depth, legalTried in
 		return 0
 	}
 	// Maximum history bonus and killer status give the smallest quiet reduction.
-	r := quietLMRReduction(depth, legalTried, isPV, improving, 100000, nodeTTPv, true) - 1
+	r := quietLMRReduction(depth, legalTried, isPV, improving, 100000, nodeTTPv, true, cutExtra) - 1
 	if r < 0 {
 		return 0
 	}
@@ -689,7 +789,6 @@ func getAttackersAfterMove(pos *Position, nonSlider uint64, occupied uint64, tar
 // ply, so a ply-indexed buffer would clobber a live parent (docs/09 J3).
 type searchFrame struct {
 	moveBuffer             [256]Move              // raw pseudo-legal generation target (transient: gen -> order)
-	ordered                [256]Move              // ordered moves, iterated across the recursive move loop
 	scores                 [256]int               // ordering scores, parallel to ordered, for incremental selection
 	quiets                 [64]Move               // quiet moves tried (history penalties on a cutoff)
 	captures               [64]Move               // captures tried (capture-history penalties)
@@ -718,6 +817,11 @@ type SearchInfo struct {
 	// Static eval per ply (white-to-move perspective of the node) for the
 	// improving heuristic; indexed by ply like PV.
 	StaticEvalStack [MaximumDepth]int
+	// Keep the other eval policy on the same path for the improving counter.
+	alternateEvalStack [MaximumDepth]int
+
+	// Non-nil when the search uses a private snapshot of repeated game hashes.
+	gameRepetitions map[uint64]struct{}
 
 	// Move made at each ply on the current search path (EmptyMove for a null
 	// move); indexed like StaticEvalStack. A node at ply p reads [p-2] as its
@@ -757,10 +861,23 @@ type SearchInfo struct {
 	FirstMoveCutoffs     uint64 // Beta cutoffs on the first legal move tried (move-ordering quality)
 	QNodes               uint64 // Quiescence search nodes
 	QSearchTTStores      uint64 // Quiescence results written to the TT (S3)
-	CheckExtensions      uint64 // Check extensions applied
+	CheckExtensions      uint64 // Check extensions credited before depth clamps
 	SingularExtensions   uint64 // Singular extensions applied
 	RecaptureExtensions  uint64 // Recapture extensions applied
 	PassedPawnExtensions uint64 // Passed pawn extensions applied
+
+	// Comparative accounting for the debug dump.
+	ExtensionPlies        uint64 // Extension plies credited before clamps and move selection
+	AppliedExtensionPlies uint64 // Deepest extension carried into a search for each move
+	LegacyNodes           uint64 // Legacy count sites reached in this run
+	LegalChildren         uint64 // Legal moves admitted to the search
+	ChildPositionsEntered uint64 // First recursive entries for those moves
+
+	CorrectionUpdates    [LowerBound + 1][2]uint64 // By bound, then down/up; one event per node update.
+	CorrectionSuppressed uint64
+	ImprovingDifferences uint64
+	QStalemateProbes     uint64
+	QStalemates          uint64
 
 	// EBF-attribution diagnostics (docs/11 §3). Plain per-search counters,
 	// incremented unconditionally, NEVER read by search decisions — node counts
@@ -804,6 +921,7 @@ type SearchInfo struct {
 	AspAbandoned        uint64 // Iterations discarded after exhausting widening attempts
 	RootBestMoveChanges uint64 // Root best-move changes across completed iterations
 	IIDSearches         uint64 // Internal iterative deepening searches run
+	IIRReductions       uint64 // Internal iterative reductions applied
 	SingularTries       uint64 // Singular verification searches run (success ctr exists)
 	ExtBudgetClamps     uint64 // Paths clamped by the extension budget (explosion lines)
 
@@ -811,6 +929,10 @@ type SearchInfo struct {
 	nullVerification bool
 	// Optional deterministic test seam for null-child and verification searches.
 	nullSearch func(*Position, int, int, int, int, bool, bool, bool, *SearchInfo) int
+	// Optional observer of the actual non-first scout depth in tests.
+	scoutDepthObserver func(move Move, ply, tried, depth int, isPV, givesCheck bool)
+	pendingChild       bool
+	lastTimedNodes     uint64
 
 	ExcludedMove Move // Move to exclude during singular search
 	ExcludedPly  int  // ply at which ExcludedMove applies (the singular verification root)
@@ -835,8 +957,8 @@ type SearchInfo struct {
 	lastPublishedNodes uint64
 
 	// Reusable per-invocation move buffers (docs/10 T1). Frames is allocated once per
-	// search; FrameDepth is the recursion-frame counter, pushed/popped in lockstep with
-	// RepStackLen so each live alphaBetaPV invocation owns a distinct frame.
+	// search; FrameDepth counts the active buffer leases. A same-ply re-search
+	// gets a distinct slot whenever its caller already has live buffers.
 	Frames     []searchFrame
 	FrameDepth int
 }
@@ -848,32 +970,35 @@ func (info *SearchInfo) observeTermination(reason searchTerminationReason) {
 	info.TimeManager.observeControlTermination(reason, info.RootDepth)
 }
 
-// shouldStopForControl preserves the existing external/node cancellation
-// behavior while attributing the first decisive cause when the opt-in C0
-// observer is attached. A pre-existing request wins over a simultaneously
-// reached node cap; a node-cap request is latched before its shared stop bit can
-// later look like an external request.
-func (info *SearchInfo) shouldStopForControl() bool {
+func (info *SearchInfo) nodeCapReached() bool {
+	return info.maxNodes != 0 && info.Nodes >= info.maxNodes
+}
+
+func (info *SearchInfo) requestNodeCapStop() {
+	info.observeTermination(searchTerminationNodeCap)
+	info.control.RequestStop()
+}
+
+// shouldStopForControl lets a pre-existing stop request take precedence over
+// the node cap and records the cause before setting the shared stop bit.
+func (info *SearchInfo) shouldStopForControl(checkNodeCap bool) bool {
 	if info.control.StopRequested() {
 		info.observeTermination(searchTerminationExternalStop)
 		return true
 	}
-	if info.maxNodes != 0 && info.Nodes >= info.maxNodes {
-		info.observeTermination(searchTerminationNodeCap)
-		info.control.RequestStop()
+	if checkNodeCap && info.nodeCapReached() {
+		info.requestNodeCapStop()
 		return true
 	}
 	return false
 }
 
-// countNode records one completed unit of search work and latches a fixed-node
-// stop exactly at the configured cap. A child can consume the final node and
-// return normally (for example through a qsearch stand-pat cutoff); checking
-// only on the next recursive entry lets its parent increment once more.
+// countNode charges one node if the budget allows it. Legacy accounting stops
+// as soon as it reaches the cap. With NodeCountOnce, the last funded child may
+// finish, including any re-search of its position, before another is admitted.
 func (info *SearchInfo) countNode() bool {
-	if info.maxNodes != 0 && info.Nodes >= info.maxNodes {
-		info.observeTermination(searchTerminationNodeCap)
-		info.control.RequestStop()
+	if info.nodeCapReached() {
+		info.requestNodeCapStop()
 		info.Stopped = true
 		return false
 	}
@@ -882,13 +1007,55 @@ func (info *SearchInfo) countNode() bool {
 		info.evaluator.nodeObserver()
 	}
 	info.publishNodesIfDue(false)
-	if info.maxNodes != 0 && info.Nodes >= info.maxNodes {
-		info.observeTermination(searchTerminationNodeCap)
-		info.control.RequestStop()
+	if NodeCountOnce == 0 && info.nodeCapReached() {
+		info.requestNodeCapStop()
 		info.Stopped = true
 		return false
 	}
 	return true
+}
+
+func (info *SearchInfo) countLegacyNode() bool {
+	info.LegacyNodes++
+	return NodeCountOnce != 0 || info.countNode()
+}
+
+// Admit a legal move before its first search. The recursive entry consumes the
+// marker independently, so a re-search of the same child is not counted again.
+func (info *SearchInfo) startChild() bool {
+	if NodeCountOnce != 0 && !info.countNode() {
+		return false
+	}
+	info.LegalChildren++
+	info.pendingChild = true
+	return true
+}
+
+func (info *SearchInfo) recordChildEntry() {
+	if info.pendingChild {
+		info.ChildPositionsEntered++
+		info.pendingChild = false
+	}
+}
+
+func (info *SearchInfo) checkSearchTime(depth int, site timeCheckSite) bool {
+	if info.TimeManager == nil {
+		return false
+	}
+	if NodeCountOnce == 0 {
+		return info.TimeManager.shouldStopSearchAt(depth, site)
+	}
+	// Until there is a completed result, let the clock enforce the hard
+	// deadline and reserve without aborting on the tournament soft target.
+	if info.BestMove == EmptyMove {
+		depth = 0
+	}
+	const nodeInterval = 1024
+	due := site == timeCheckIterationAdmission || info.Nodes-info.lastTimedNodes >= nodeInterval
+	if due {
+		info.lastTimedNodes = info.Nodes
+	}
+	return info.TimeManager.checkSearchTime(depth, site, due)
 }
 
 // DepthCallback is called after each depth completes during iterative deepening
@@ -944,6 +1111,7 @@ func searchIterativeDeepeningWorkerUnsafe(pos *Position, maxDepth int, timeManag
 		defer refreshSearchReport(pos, info)
 	}
 
+	info.snapshotGameRepetitions(pos)
 	seedRootStaticEval(pos, info)
 	if T1104Cuckoo != 0 {
 		info.RepStack[0], info.RepStackLen = pos.Hash(), 1
@@ -963,15 +1131,19 @@ func searchIterativeDeepeningWorkerUnsafe(pos *Position, maxDepth int, timeManag
 		return info
 	}
 
+	if SearchV2 != 0 {
+		v2IterativeDeepening(pos, maxDepth, callback, info)
+		return info
+	}
+
 	// Iterative deepening - start from depth 1 and go up to maxDepth
 	previousScore := 0 // Track previous iteration score for aspiration windows
 
 	terminalCompletion := false
 	for currentDepth := 1; currentDepth <= maxDepth && !info.Stopped; currentDepth++ {
-		// Honor an external UCI stop request even when no time manager is set
-		// (e.g. `go infinite`).
-		if info.control.StopRequested() {
-			info.observeTermination(searchTerminationExternalStop)
+		// Honor an external stop even without a clock. If the last iteration
+		// used its full budget, preserve it and stop before starting a new one.
+		if info.shouldStopForControl(NodeCountOnce != 0) {
 			info.Stopped = true
 			break
 		}
@@ -993,11 +1165,9 @@ func searchIterativeDeepeningWorkerUnsafe(pos *Position, maxDepth int, timeManag
 		info.RootDepth = currentDepth
 
 		// Check time before starting each new depth iteration
-		if info.TimeManager != nil {
-			if info.TimeManager.shouldStopSearchAt(currentDepth, timeCheckIterationAdmission) {
-				info.Stopped = true
-				break
-			}
+		if info.checkSearchTime(currentDepth, timeCheckIterationAdmission) {
+			info.Stopped = true
+			break
 		}
 
 		// T5: Modern aspiration windows. Shallow depths (<=3) search full width — a
@@ -1033,7 +1203,7 @@ func searchIterativeDeepeningWorkerUnsafe(pos *Position, maxDepth int, timeManag
 			attempts++
 
 			// Check time before attempting search
-			if info.TimeManager != nil && info.TimeManager.ShouldStopSearch(currentDepth) {
+			if info.checkSearchTime(currentDepth, timeCheckActiveSearch) {
 				info.Stopped = true
 				break
 			}
@@ -1070,7 +1240,7 @@ func searchIterativeDeepeningWorkerUnsafe(pos *Position, maxDepth int, timeManag
 			for oi := 0; oi < orderedCount; oi++ {
 				move := orderedRoot[oi]
 				// Check time before each move
-				if info.TimeManager != nil && info.TimeManager.ShouldStopSearch(currentDepth) {
+				if info.checkSearchTime(currentDepth, timeCheckActiveSearch) {
 					info.Stopped = true
 					break
 				}
@@ -1089,9 +1259,15 @@ func searchIterativeDeepeningWorkerUnsafe(pos *Position, maxDepth int, timeManag
 				savedLast := info.history.GetLastMovePlayed()
 				evalMove := info.evaluator.mustPrepareMove(pos, move)
 				ep, tag, hc, _ := pos.MakeMove(move)
+				info.prefetchTT(pos)
 				if isInCheck(pos, move.MovingPiece().Color()) {
 					pos.UnMakeMove(move, tag, ep, hc)
 					continue
+				}
+				nodesBefore := info.Nodes // T1e: node count before searching this root move's subtree
+				if !info.startChild() {
+					pos.UnMakeMove(move, tag, ep, hc)
+					break
 				}
 				info.evaluator.mustPushMadeMove(pos, evalMove, move, tag, ep, hc)
 				info.history.SetLastMovePlayed(move)
@@ -1100,8 +1276,6 @@ func searchIterativeDeepeningWorkerUnsafe(pos *Position, maxDepth int, timeManag
 				if h1NewHistoryProducer && h1QuietMove(move) {
 					h1AppendCompletedQuiet(&completedRootQuiets, &completedRootQuietCount, move)
 				}
-				nodesBefore := info.Nodes // T1e: node count before searching this root move's subtree
-
 				var score int
 				if legalRoot == 1 {
 					// First legal root move: full window + PV (establishes alpha / the PV line).
@@ -1109,8 +1283,8 @@ func searchIterativeDeepeningWorkerUnsafe(pos *Position, maxDepth int, timeManag
 				} else {
 					// Root PVS + root LMR. NGN previously full-windowed EVERY root move at full
 					// depth (waste on moves 2..N); CounterGo scouts later root moves with a null
-					// window and reduces late quiet ones. Mirrors the internal PVS+LMR
-					// (search.go ~1746-1837), gentler — root is always PV, so no non-PV/history bumps.
+					// window and reduces late quiet ones. The root is always PV and uses
+					// history only with fractional LMR enabled.
 					reduction := 0
 					givesCheck := pos.IsInCheck()                                              // we made `move`; side-now-to-move in check == move gave check
 					if SearchToggles.LMR && currentDepth >= LMR_FULL_DEPTH && legalRoot > 4 && // root: only reduce move 5+ (keep best+captures+killers+top-history full-depth)
@@ -1124,9 +1298,9 @@ func searchIterativeDeepeningWorkerUnsafe(pos *Position, maxDepth int, timeManag
 							m = 63
 						}
 						reduction = lmrTable[d][m]
-						if T1104_LMR_FRACTIONAL != 0 {
+						if T1104_LMR_FRACTIONAL != 0 || lmrHistFrac != 0 {
 							statScore := info.history.GetHistoryScore(move, savedLast, EmptyMove)
-							reduction = quietLMRFractionalReduction(currentDepth, legalRoot, true, true, statScore, false, info.history.IsKillerMove(move, 0), false)
+							reduction = quietLMRFractionalReduction(currentDepth, legalRoot, true, true, statScore, false, info.history.IsKillerMove(move, 0), 0)
 						}
 						if reduction >= currentDepth-1 {
 							reduction = currentDepth - 2
@@ -1166,7 +1340,7 @@ func searchIterativeDeepeningWorkerUnsafe(pos *Position, maxDepth int, timeManag
 					break
 				}
 
-				if !info.countNode() {
+				if !info.countLegacyNode() {
 					break
 				}
 				moveNodes := info.Nodes - nodesBefore // T1e: this root move's subtree node cost
@@ -1292,7 +1466,7 @@ func searchIterativeDeepeningWorkerUnsafe(pos *Position, maxDepth int, timeManag
 
 		// Only commit the new depth and emit UCI info when the iteration actually
 		// completed. T5 never abandons an iteration to widening exhaustion, so the
-		// only way to reach here incomplete is a clock stop, in which case we keep
+		// only way to reach here incomplete is a search stop, in which case we keep
 		// the previous completed depth/best move (info.AspAbandoned stays 0).
 		if iterationComplete {
 			info.Depth = currentDepth
@@ -1306,7 +1480,7 @@ func searchIterativeDeepeningWorkerUnsafe(pos *Position, maxDepth int, timeManag
 			// distance plus a small verification margin. Stopping at depth one can
 			// preserve a qsearch/TT mate that ignores an available repetition.
 			const mateStopMargin = 5
-			if currentDepth > mateStopMargin &&
+			if currentDepth > mateStopMargin && !(sf17FullNodeBudget && info.maxNodes > 0) &&
 				(info.BestScore >= MATE_VALUE-(currentDepth-mateStopMargin) ||
 					info.BestScore <= -MATE_VALUE+(currentDepth-mateStopMargin)) {
 				terminalCompletion = true
@@ -1338,7 +1512,7 @@ func refreshSearchReport(pos *Position, info *SearchInfo) {
 		if maxLength > len(info.PV) {
 			maxLength = len(info.PV)
 		}
-		pv := extractPVFromTT(info.tt, pos, info.BestMove, maxLength)
+		pv := extractPVFromTT(info.tt, pos, info.BestMove, maxLength, info.evaluator.Identity().backend)
 		info.PVLength = copy(info.PV[:], pv)
 	}
 	info.Hashfull = info.tt.Consumed()
@@ -1354,7 +1528,7 @@ func refreshSearchReport(pos *Position, info *SearchInfo) {
 // The position is mutated during the walk and restored before return. Caller
 // must run this only after a search iteration has completed (no concurrent
 // search writes).
-func extractPVFromTT(tt *Cache, pos *Position, firstMove Move, maxLength int) []Move {
+func extractPVFromTT(tt *Cache, pos *Position, firstMove Move, maxLength int, backend evaluatorBackend) []Move {
 	if maxLength <= 0 || firstMove == EmptyMove {
 		return nil
 	}
@@ -1420,7 +1594,7 @@ func extractPVFromTT(tt *Cache, pos *Position, firstMove Move, maxLength int) []
 	hash := pos.Hash()
 	repetitions[hash]++
 	for !pvPositionTerminal(pos, repetitions[hash]) && len(pv) < maxLength {
-		ttMove, _, _, ttNodeType, ttHit, _ := tt.Get(hash)
+		ttMove, _, _, ttNodeType, ttHit, _ := tt.Get(searchTTKey(hash, pos.HalfMoveClock, backend))
 		if !ttHit || ttMove == EmptyMove || ttNodeType != Exact {
 			break
 		}
@@ -1507,6 +1681,7 @@ func searchFixedUnsafe(pos *Position, depth int, timeManager *TimeManager, contr
 		return info
 	}
 
+	info.snapshotGameRepetitions(pos)
 	seedRootStaticEval(pos, info)
 	if T1104Cuckoo != 0 {
 		info.RepStack[0], info.RepStackLen = pos.Hash(), 1
@@ -1524,7 +1699,7 @@ func searchFixedUnsafe(pos *Position, depth int, timeManager *TimeManager, contr
 		}
 
 		// Check time before each move in fixed depth search
-		if info.TimeManager != nil && info.TimeManager.ShouldStopSearch(depth) {
+		if info.checkSearchTime(depth, timeCheckActiveSearch) {
 			info.Stopped = true
 			break
 		}
@@ -1535,16 +1710,20 @@ func searchFixedUnsafe(pos *Position, depth int, timeManager *TimeManager, contr
 		savedLast := info.history.GetLastMovePlayed()
 		evalMove := info.evaluator.mustPrepareMove(pos, move)
 		ep, tag, hc, _ := pos.MakeMove(move)
+		info.prefetchTT(pos)
 		movingColor := move.MovingPiece().Color()
 		if isInCheck(pos, movingColor) {
 			pos.UnMakeMove(move, tag, ep, hc)
 			continue
 		}
+		if !info.startChild() {
+			pos.UnMakeMove(move, tag, ep, hc)
+			break
+		}
 		info.evaluator.mustPushMadeMove(pos, evalMove, move, tag, ep, hc)
 		info.history.SetLastMovePlayed(move)
 		info.MoveStack[0] = move
 		legalRoot++
-
 		score := -alphaBetaPV(pos, depth-1, 1, -beta, -alpha, true, true, false, info)
 		if info.Stopped {
 			info.evaluator.mustPop()
@@ -1562,7 +1741,7 @@ func searchFixedUnsafe(pos *Position, depth int, timeManager *TimeManager, contr
 				info.history.SetLastMovePlayed(savedLast)
 				break
 			}
-			if !info.countNode() {
+			if !info.countLegacyNode() {
 				info.evaluator.mustPop()
 				pos.UnMakeMove(move, tag, ep, hc)
 				info.history.SetLastMovePlayed(savedLast)
@@ -1574,7 +1753,7 @@ func searchFixedUnsafe(pos *Position, depth int, timeManager *TimeManager, contr
 
 		pos.UnMakeMove(move, tag, ep, hc)
 		info.history.SetLastMovePlayed(savedLast)
-		if !info.countNode() {
+		if !info.countLegacyNode() {
 			break
 		}
 
@@ -1620,12 +1799,12 @@ const unknownStaticEval = -INFINITY
 // the sentinel as if it were a value made every such node unconditionally
 // "improving", which mis-set four pruning knobs at once (RFP margin, futility
 // margin, LMP threshold, LMR reduction).
-func improvingVsPrevTurn(info *SearchInfo, ply int, staticEval int) bool {
+func improvingVsPrevTurn(stack *[MaximumDepth]int, ply int, staticEval int) bool {
 	for back := 2; back <= 4; back += 2 {
 		if ply < back {
 			return false
 		}
-		if prev := info.StaticEvalStack[ply-back]; prev != unknownStaticEval {
+		if prev := stack[ply-back]; prev != unknownStaticEval {
 			return staticEval > prev
 		}
 	}
@@ -1642,13 +1821,47 @@ func improvingVsPrevTurn(info *SearchInfo, ply int, staticEval int) bool {
 func seedRootStaticEval(pos *Position, info *SearchInfo) {
 	if isInCheck(pos, pos.Turn()) {
 		info.StaticEvalStack[0] = unknownStaticEval
+		info.alternateEvalStack[0] = unknownStaticEval
 		return
 	}
 	stm := pos.Turn()
 	corrIdx := pawnCorrectionIndex(pos.Board.pieces[WhitePawn], pos.Board.pieces[BlackPawn])
 	nonPawnCorrIdx := nonPawnCorrectionIndex(pos.Board.WhiteOccupancy()&^pos.Board.pieces[WhitePawn], pos.Board.BlackOccupancy()&^pos.Board.pieces[BlackPawn])
 	minorCorrIdx := minorCorrectionIndex(pos.Board.pieces[WhiteKnight]|pos.Board.pieces[WhiteBishop], pos.Board.pieces[BlackKnight]|pos.Board.pieces[BlackBishop])
-	info.StaticEvalStack[0] = info.history.moreCorrection(pos, EmptyMove) + info.evaluator.SearchSTM(pos) + info.history.correctionValue(stm, corrIdx) + info.history.nonPawnCorrectionValue(stm, nonPawnCorrIdx) + info.history.minorCorrectionValue(stm, minorCorrIdx)
+	info.StaticEvalStack[0] = info.history.moreCorrection(pos, EmptyMove) + info.evaluator.searchStaticEval(pos) + info.history.correctionValue(stm, corrIdx) + info.history.nonPawnCorrectionValue(stm, nonPawnCorrIdx) + info.history.minorCorrectionValue(stm, minorCorrIdx)
+	info.alternateEvalStack[0] = info.StaticEvalStack[0]
+}
+
+// Snapshot only the hashes that can trigger the pre-root repetition rule.
+func (info *SearchInfo) snapshotGameRepetitions(pos *Position) {
+	if RepSnapshot == 0 {
+		return
+	}
+	info.gameRepetitions = make(map[uint64]struct{})
+	pos.positionsMutex.RLock()
+	for hash, count := range pos.Positions {
+		if count >= 2 {
+			info.gameRepetitions[hash] = struct{}{}
+		}
+	}
+	pos.positionsMutex.RUnlock()
+}
+
+// TT bounds back up clock-dependent evaluations when NNUE damping is enabled.
+// Scope them by clock and keep the usual board hash for repetition detection.
+func searchTTKey(hash uint64, halfMoveClock uint8, backend evaluatorBackend) uint64 {
+	if NNUERule50 != 0 && backend != evaluatorBackendHCE {
+		hash ^= (uint64(halfMoveClock) + 1) * 0x9e3779b97f4a7c15
+	}
+	return hash
+}
+
+func (info *SearchInfo) ttKey(hash uint64, halfMoveClock uint8) uint64 {
+	return searchTTKey(hash, halfMoveClock, info.evaluator.Identity().backend)
+}
+
+func (info *SearchInfo) prefetchTT(pos *Position) {
+	info.tt.prefetch(info.ttKey(pos.Hash(), pos.HalfMoveClock))
 }
 
 // searchDrawScore applies the same terminal rules in the main and quiescence
@@ -1667,12 +1880,18 @@ func searchDrawScore(pos *Position, ply int, hash uint64, info *SearchInfo) (int
 		return 0, true
 	}
 	// An irreversible move makes all pre-root positions unreachable.
-	if pos.Positions != nil && int(pos.HalfMoveClock) >= ply {
-		pos.positionsMutex.RLock()
-		count := pos.Positions[hash]
-		pos.positionsMutex.RUnlock()
-		if count >= 2 {
-			return 0, true
+	if int(pos.HalfMoveClock) >= ply {
+		if info.gameRepetitions != nil {
+			if _, repeated := info.gameRepetitions[hash]; repeated {
+				return 0, true
+			}
+		} else if pos.Positions != nil {
+			pos.positionsMutex.RLock()
+			count := pos.Positions[hash]
+			pos.positionsMutex.RUnlock()
+			if count >= 2 {
+				return 0, true
+			}
 		}
 	}
 	lo := info.RepStackLen - int(pos.HalfMoveClock)
@@ -1688,22 +1907,20 @@ func searchDrawScore(pos *Position, ply int, hash uint64, info *SearchInfo) (int
 }
 
 func alphaBetaPV(pos *Position, depth int, ply int, alpha int, beta int, isPV bool, canNull bool, cutNode bool, info *SearchInfo) int {
+	info.recordChildEntry()
 	if ply > info.SelDepth {
 		info.SelDepth = ply
 	}
-	// Fixed-node and external cancellation share one stop bit. The helper keeps
-	// their first decisive causes distinct for the opt-in observer.
-	if info.shouldStopForControl() {
+	// NodeCountOnce checks the budget at admission so this child can finish.
+	if info.shouldStopForControl(NodeCountOnce == 0) {
 		info.Stopped = true
 		return stoppedSearchScore
 	}
 
 	// Check time limit if we have a time manager (now cheap to call frequently)
-	if info.TimeManager != nil {
-		if info.TimeManager.ShouldStopSearch(depth) {
-			info.Stopped = true
-			return stoppedSearchScore
-		}
+	if info.checkSearchTime(depth, timeCheckActiveSearch) {
+		info.Stopped = true
+		return stoppedSearchScore
 	}
 
 	// Safety check for excessive depth (use MaximumDepth constant)
@@ -1746,24 +1963,11 @@ func alphaBetaPV(pos *Position, depth int, ply int, alpha int, beta int, isPV bo
 		}
 	}
 
-	// Push current hash onto repetition stack
-	if info.RepStackLen < len(info.RepStack) {
-		info.RepStack[info.RepStackLen] = hash
-		info.RepStackLen++
-	}
-	// Reserve this invocation's reusable move-buffer frame (docs/10 T1). frameIdx is the
-	// recursion-FRAME index (not ply): IID/singular re-enter at the same ply, so each gets
-	// a distinct frame here, never clobbering a live parent's buffers (docs/09 J3). Balanced
-	// by the same defer as the repetition stack — no extra per-node defer.
-	frameIdx := info.FrameDepth
-	info.FrameDepth++
-	// Pop repetition stack and release the buffer frame on function exit.
-	defer func() { info.RepStackLen--; info.FrameDepth-- }()
-
 	// Probe transposition table
 	origAlpha := alpha
+	ttHash := info.ttKey(hash, pos.HalfMoveClock)
 
-	ttMove, ttEvalRaw, ttDepth, ttNodeType, ttHit, ttPvEntry := info.tt.Get(hash)
+	ttMove, ttEvalRaw, ttDepth, ttNodeType, ttHit, ttPvEntry := info.tt.Get(ttHash)
 
 	// T19: ttPv marks a node that has ever been searched as PV — either it is PV
 	// now, or a previous search stored it as such. It is STICKY (once true it is
@@ -1779,8 +1983,11 @@ func alphaBetaPV(pos *Position, depth int, ply int, alpha int, beta int, isPV bo
 	// returns the original score and never proves singularity. Probe still runs
 	// for move ordering; only the cutoff and the (corrupting) store are skipped.
 	inSingular := info.ExcludedMove != EmptyMove && ply == info.ExcludedPly
+	// A multi-cut must be supported by a searched alternative at this root.
+	multiCutVerification := multiCut != 0 && inSingular
 
-	if ttHit && !isPV && ttDepth >= int8(depth) && !inSingular && (cycleMove == EmptyMove || ttEval >= 0) {
+	allowTTCutoff := TTRule50Guard == 0 || int(pos.HalfMoveClock) < TTRule50Guard
+	if allowTTCutoff && ttHit && !isPV && ttDepth >= int8(depth) && !inSingular && (cycleMove == EmptyMove || ttEval >= 0) {
 		info.TTHits++
 		switch ttNodeType {
 		case Exact:
@@ -1797,9 +2004,19 @@ func alphaBetaPV(pos *Position, depth int, ply int, alpha int, beta int, isPV bo
 		}
 	}
 
+	// Only searches that get past the TT cutoff need to extend the path.
+	// Reserve buffers later, when this invocation first needs to generate moves.
+	savedRepLen, frameIdx := info.RepStackLen, info.FrameDepth
+	if savedRepLen < len(info.RepStack) {
+		info.RepStack[savedRepLen] = hash
+		info.RepStackLen = savedRepLen + 1
+	}
+	repLen := info.RepStackLen
+	defer func() { info.RepStackLen, info.FrameDepth = savedRepLen, frameIdx }()
+
 	// Internal Iterative Deepening (IID)
 	// When we have no TT move at high depth, do a reduced search to find one
-	if SearchToggles.IID && ttMove == EmptyMove && depth >= tuneIIDDepth && isPV {
+	if iirV2 == 0 && SearchToggles.IID && ttMove == EmptyMove && depth >= tuneIIDDepth && isPV {
 		// Search at reduced depth to get a good move for ordering
 		iidDepth := depth - tuneIIDReduction
 		if iidDepth < 1 {
@@ -1810,14 +2027,14 @@ func alphaBetaPV(pos *Position, depth int, ply int, alpha int, beta int, isPV bo
 		// re-entry would otherwise hit its own hash in the search-path repetition
 		// scan and return a bogus draw (0). Hide our entry for the duration.
 		info.IIDSearches++
-		info.RepStackLen--
+		info.RepStackLen = savedRepLen
 		alphaBetaPV(pos, iidDepth, ply, alpha, beta, true, true, cutNode, info)
-		info.RepStackLen++
+		info.RepStackLen = repLen
 		if info.Stopped {
 			return stoppedSearchScore
 		}
 		// Re-probe TT to get the move we just found
-		ttMove, _, _, _, _, _ = info.tt.Get(hash)
+		ttMove, _, _, _, _, _ = info.tt.Get(ttHash)
 	}
 
 	// Internal Iterative Reduction (IIR): a cut-node that reaches this depth with no
@@ -1828,8 +2045,21 @@ func alphaBetaPV(pos *Position, depth int, ply int, alpha int, beta int, isPV bo
 	// cutNode (not all-nodes) and skipped in low-material positions (accPhase < 8):
 	// endgames are low-branching and need depth, where reducing no-TT-move nodes cost
 	// ~2-4 ply in the probe and turned the unguarded version net-negative.
-	if ttMove == EmptyMove && depth >= tuneIIRDepth && cutNode && pos.Board.accPhase >= tuneIIRPhase {
-		depth--
+	// RFP and NMP eligibility use the depth before this node's IIRv2 reduction.
+	// Incoming depth already accounts for reductions made by the parent.
+	pruningDepth := depth
+	if depth >= tuneIIRDepth {
+		if iirV2 != 0 {
+			// A qsearch move can still order moves, but it cannot certify main-search depth.
+			if (isPV || cutNode) && (ttMove == EmptyMove || ttDepth <= 0 || int(ttDepth)+iirV2TTDepthOffset < depth) {
+				depth--
+				info.IIRReductions++
+			}
+		} else if ttMove == EmptyMove && cutNode && pos.Board.accPhase >= tuneIIRPhase {
+			depth--
+			pruningDepth = depth
+			info.IIRReductions++
+		}
 	}
 
 	// Mate distance pruning - don't look for mates that are too far away.
@@ -1870,7 +2100,8 @@ func alphaBetaPV(pos *Position, depth int, ply int, alpha int, beta int, isPV bo
 	// overwrites staticEval — the corrhist learning target. NGN's corrhist uses the gravity update
 	// (updatePawnCorrection, same form as gravityUpdate), which converges to the full correction only when
 	// it learns from the corrected value; learning from raw would saturate the entry to the clamp limit.
-	var corrStaticEval int
+	corrStaticEval := unknownStaticEval
+	alternateEval := unknownStaticEval
 	previous := EmptyMove
 	if T1104CorrMore != 0 && ply > 0 {
 		previous = info.MoveStack[ply-1]
@@ -1878,6 +2109,7 @@ func alphaBetaPV(pos *Position, depth int, ply int, alpha int, beta int, isPV bo
 	if inCheck {
 		if ply >= 2 {
 			staticEval = info.StaticEvalStack[ply-2]
+			alternateEval = info.alternateEvalStack[ply-2]
 		} else {
 			staticEval = unknownStaticEval
 		}
@@ -1885,14 +2117,15 @@ func alphaBetaPV(pos *Position, depth int, ply int, alpha int, beta int, isPV bo
 		corrIdx = pawnCorrectionIndex(pos.Board.pieces[WhitePawn], pos.Board.pieces[BlackPawn])
 		nonPawnCorrIdx = nonPawnCorrectionIndex(pos.Board.WhiteOccupancy()&^pos.Board.pieces[WhitePawn], pos.Board.BlackOccupancy()&^pos.Board.pieces[BlackPawn])
 		minorCorrIdx = minorCorrectionIndex(pos.Board.pieces[WhiteKnight]|pos.Board.pieces[WhiteBishop], pos.Board.pieces[BlackKnight]|pos.Board.pieces[BlackBishop])
-		rawStaticEval = info.evaluator.SearchSTM(pos)
+		rawStaticEval = info.evaluator.searchStaticEval(pos)
 		staticEval = info.history.moreCorrection(pos, previous) + rawStaticEval + info.history.correctionValue(stm, corrIdx) + info.history.nonPawnCorrectionValue(stm, nonPawnCorrIdx) + info.history.minorCorrectionValue(stm, minorCorrIdx)
 		corrStaticEval = staticEval // T4: capture the corrected static (raw + pawn + non-pawn + minor) BEFORE S7 overwrites it (all tables' learn target)
 		// S7: a search-refined TT score is a sharper static estimate than a fresh
 		// eval for the margin heuristics below (RFP/futility/NMP/improving). Use it
 		// when the stored bound brackets it. Skip mate scores (would distort margins)
 		// and the singular-verification root (keep its pruning behaviour unchanged).
-		if ttHit && !inSingular && abs(ttEval) < MATE_IN_MAX {
+		// At high halfmove clocks a cached score could otherwise cut via RFP.
+		if allowTTCutoff && ttHit && !inSingular && abs(ttEval) < MATE_IN_MAX {
 			if ttNodeType == Exact ||
 				(ttNodeType == LowerBound && ttEval > staticEval) ||
 				(ttNodeType == UpperBound && ttEval < staticEval) {
@@ -1900,26 +2133,42 @@ func alphaBetaPV(pos *Position, depth int, ply int, alpha int, beta int, isPV bo
 			}
 		}
 	}
-	info.StaticEvalStack[ply] = staticEval
 
-	// improving: static eval better than two plies ago (our previous turn). When
-	// the position is trending up we reduce one less ply in LMR below.
-	improving := !inCheck && improvingVsPrevTurn(info, ply, staticEval)
+	// Compare each value against the matching eval policy on the current path.
+	// The selected policy affects improving; margins still use staticEval.
+	stackEval := staticEval
+	if !inCheck {
+		alternateEval = corrStaticEval
+		if EvalStackRaw != 0 {
+			stackEval, alternateEval = alternateEval, stackEval
+		}
+	}
+	info.StaticEvalStack[ply] = stackEval
+	info.alternateEvalStack[ply] = alternateEval
+	improving := !inCheck && improvingVsPrevTurn(&info.StaticEvalStack, ply, stackEval)
+	if !inCheck && improving != improvingVsPrevTurn(&info.alternateEvalStack, ply, alternateEval) {
+		info.ImprovingDifferences++
+	}
 
 	// Extended futility pruning (depths 1-3) and reverse futility pruning
 	var futilityPrune bool
+
+	// When using reduced-depth pruning, leave losing-mate windows to the
+	// searched moves. A static or null-move fail-high can otherwise mask a
+	// shorter mate whose move order changed under the new pruning.
+	allowEarlyCutoff := lmrDepthPrune == 0 || beta > -MATE_IN_MAX
 
 	// Reverse futility pruning - if position is very good, return early.
 	// A2a: extended from depth<=3 to depth<=7 with the margin gated on
 	// improving (SF11 217*(d-improving), Ethereal/Weiss equivalents) — every
 	// reference engine prunes harder when the eval is NOT trending up; the
 	// ungated depth<=8 extension inflated sharp-position trees (probe-rejected).
-	if SearchToggles.RFP && depth <= tuneRFPMaxDepth && !inCheck && beta-alpha == 1 {
+	if allowEarlyCutoff && SearchToggles.RFP && !multiCutVerification && pruningDepth <= tuneRFPMaxDepth && !inCheck && beta-alpha == 1 {
 		imp := 0
 		if improving {
 			imp = tuneRFPImproving
 		}
-		margin := REVERSE_FUTILITY_MARGIN * (depth - imp)
+		margin := REVERSE_FUTILITY_MARGIN * (pruningDepth - imp)
 		// Use the learned correction before TT substitution, only for RFP.
 		margin += wave2CorrMargin(rawStaticEval, corrStaticEval)
 		if staticEval-margin >= beta {
@@ -1933,7 +2182,7 @@ func alphaBetaPV(pos *Position, depth int, ply int, alpha int, beta int, isPV bo
 	// FUTILITY_MARGIN*(depth+improving). The improving term widens the margin
 	// when the eval is trending up (prune less), mirroring the A2a RFP gate that
 	// made the depth extension sound where the ungated A2 version inflated trees.
-	if SearchToggles.Futility && depth <= FUTILITY_MAX_DEPTH && !inCheck && !isPV { // Don't prune in PV nodes
+	if lmrDepthPrune == 0 && SearchToggles.Futility && depth <= FUTILITY_MAX_DEPTH && !inCheck && !isPV {
 		imp := 0
 		if improving {
 			imp = tuneFutilityImproving
@@ -1944,8 +2193,21 @@ func alphaBetaPV(pos *Position, depth int, ply int, alpha int, beta int, isPV bo
 		}
 	}
 
-	// Note: Razoring pruning removed - futility pruning already provides effective pruning
-	// with better performance characteristics for this engine architecture
+	if razor != 0 && !isPV && !inCheck && !inSingular && depth <= razorMaxDepth &&
+		abs(alpha) < MATE_IN_MAX && abs(beta) < MATE_IN_MAX && staticEval+razorMargin*depth < alpha {
+		// Qsearch starts at the same position and must not see this node's hash
+		// as a repetition. Carry the main-search TT guard into this same-position
+		// probe so only a searched fail-low can end the node above the threshold.
+		info.RepStackLen = savedRepLen
+		score := searchQuiescence(pos, alpha, alpha+1, ply, info, 0, allowTTCutoff)
+		info.RepStackLen = repLen
+		if info.Stopped {
+			return stoppedSearchScore
+		}
+		if score <= alpha {
+			return score
+		}
+	}
 
 	// Null-move pruning at cut nodes only. C3 fix: the prior gate required a full
 	// window (beta-alpha>1), but PVS scouts every non-PV node with a null window, so
@@ -1959,8 +2221,10 @@ func alphaBetaPV(pos *Position, depth int, ply int, alpha int, beta int, isPV bo
 	// T12: restrict to true cut nodes. `!isPV` admits BOTH cut and all nodes -- in PVS an
 	// all-node is expected to fail low, so NMP's "this node is already >= beta" premise is
 	// wrong there and the null search is speculative work against the node's own expectation.
-	// This makes the code match the claim the comment above already makes.
-	if SearchToggles.NullMove && info.allowNullMove(alpha, beta) && !inCheck && depth >= NULL_MOVE_MIN_DEPTH && canNull && !isPV && cutNode && staticEval >= beta &&
+	// NMPAllNodes relaxes only the T12 restriction.
+	if allowEarlyCutoff && SearchToggles.NullMove && !multiCutVerification && info.allowNullMove(alpha, beta) && !inCheck && pruningDepth >= NULL_MOVE_MIN_DEPTH && canNull && !isPV &&
+		(cutNode || nmpAllNodes != 0) && staticEval >= beta &&
+		(FailSoft == 0 || abs(beta) < MATE_IN_MAX) &&
 		hasNonPawnMaterial(&pos.Board, pos.Turn()) &&
 		!(ttHit && ttNodeType == UpperBound && ttEval < beta) {
 		// Set lastMovePlayed to EmptyMove so children don't pick spurious
@@ -1970,6 +2234,7 @@ func alphaBetaPV(pos *Position, depth int, ply int, alpha int, beta int, isPV bo
 		info.NullMoveTries++
 		evalNull := info.evaluator.mustPrepareNull(pos)
 		oldEP := pos.MakeNullMove()
+		info.prefetchTT(pos)
 		info.evaluator.mustPushMadeNull(pos, evalNull, oldEP)
 		info.history.SetLastMovePlayed(EmptyMove)
 		info.MoveStack[ply] = EmptyMove
@@ -1979,7 +2244,7 @@ func alphaBetaPV(pos *Position, depth int, ply int, alpha int, beta int, isPV bo
 		// verifies the null move with a raw static eval (tactically blind) instead
 		// of quiescence; flooring routes it through qsearch like the depth>=4 path.
 		nullDepth := depth - (NULL_MOVE_R + tuneNullMoveOffset + depth*100/tuneNullMoveDepthDivisor) // NMP reduction: tunable base NULL_MOVE_R (def 3 => R+1=4) + depth-scaling; CG/Ethereal/Weiss converge
-		nullDepth -= wave2NullMargin(corrStaticEval, beta)
+		nullDepth -= nullSurplusReduction(staticEval, corrStaticEval, beta)
 		if nullDepth < 0 {
 			nullDepth = 0
 		}
@@ -1997,23 +2262,27 @@ func alphaBetaPV(pos *Position, depth int, ply int, alpha int, beta int, isPV bo
 		}
 
 		if score >= beta {
-			verified := info.verifyNullCutoff(pos, depth, ply, beta, cutNode)
+			verifiedScore, verified := info.verifyNullCutoff(pos, pruningDepth, ply, beta, score, cutNode, savedRepLen)
 			if info.Stopped {
 				return stoppedSearchScore
 			}
 			if verified {
 				info.NullMoveCutoffs++
+				if FailSoft != 0 && abs(verifiedScore) < MATE_IN_MAX {
+					return verifiedScore
+				}
 				return beta
 			}
 		}
 	}
 
 	// Acquire this invocation's reusable buffers from the frame pool (used by probcut
-	// below AND the main move loop); fall back to a fresh stack frame only when the pool
-	// is exhausted by deep re-entrant nesting (correct, just not allocation-free).
-	// Kept ABOVE probcut so probcut's generation is allocation-free too. docs/10 T1.
+	// below and the main move loop). Allocate a separate frame if the pool is full.
+	// IID and null search can reuse this slot until generation begins. Probcut,
+	// singular verification and move searches must leave these live buffers alone.
+	info.FrameDepth = frameIdx + 1
 	var frame *searchFrame
-	if info.Frames != nil && frameIdx < len(info.Frames) {
+	if frameIdx < len(info.Frames) {
 		frame = &info.Frames[frameIdx]
 	} else {
 		frame = new(searchFrame)
@@ -2021,41 +2290,64 @@ func alphaBetaPV(pos *Position, depth int, ply int, alpha int, beta int, isPV bo
 
 	// Probcut pruning: if a reduced-depth search at a higher beta fails high,
 	// we can prune because the full search would likely also fail high
-	if SearchToggles.Probcut && !inSingular && !isPV && !inCheck && depth >= 5 && abs(beta) < MATE_VALUE-100 {
-		probcutBeta := beta + 200 // Higher beta threshold
+	probcutBeta := beta + 200
+	if SearchToggles.Probcut && !inSingular && !isPV && !inCheck && depth >= 5 && abs(beta) < MATE_VALUE-100 &&
+		((ProbCutV2 == 0 && FailSoft == 0) || (abs(beta) < MATE_IN_MAX && abs(probcutBeta) < MATE_IN_MAX)) {
+		probcutDepth := depth - 3 // One capture followed by a depth-4 child search.
 
 		// Generate into the reused frame buffer (NOT a per-node [256]Move that escapes
 		// to the heap via the non-inlined GenerateMovesIntoBuffer — that was 34MB/run).
-		var capBuffer [64]Move
+		capBuffer := frame.moveBuffer[:]
+		capScores := frame.scores[:]
 		capCount := 0
-		tempCount := GenerateMovesIntoBuffer(pos, frame.moveBuffer[:])
-		for i := 0; i < tempCount && capCount < 64; i++ {
-			if frame.moveBuffer[i].IsCapture() {
-				capBuffer[capCount] = frame.moveBuffer[i]
-				capCount++
+		if ProbCutV2 != 0 {
+			if allowTTCutoff && ttHit && ttDepth >= int8(probcutDepth) && ttEval >= probcutBeta && (ttNodeType == Exact || ttNodeType == LowerBound) {
+				info.ProbcutPrunes++
+				return probcutCutoffScore(ttEval, probcutBeta, beta)
+			}
+			capCount = GenerateCapturesIntoBuffer(pos, capBuffer)
+			for i, move := range capBuffer[:capCount] {
+				capScores[i] = captureMVVLVAScore(move) + info.history.captureHistoryScore(move)/8
+			}
+		} else {
+			tempCount := GenerateMovesIntoBuffer(pos, capBuffer)
+			for i := 0; i < tempCount && capCount < 64; i++ {
+				if capBuffer[i].IsCapture() {
+					capBuffer[capCount] = capBuffer[i]
+					capCount++
+				}
 			}
 		}
 
 		for i := 0; i < capCount; i++ {
+			if ProbCutV2 != 0 {
+				selectNextMove(capBuffer, capScores, capCount, i)
+			}
 			move := capBuffer[i]
 
-			// Only consider captures with good SEE (skip the full swap when the
-			// capture is provably non-losing — see seeNonLosingByMVV).
-			if !seeNonLosingByMVV(move) && staticExchangeEvaluation(pos, move) < 0 {
+			if ProbCutV2 != 0 {
+				if staticExchangeEvaluation(pos, move) < probcutBeta-staticEval {
+					continue
+				}
+			} else if !seeNonLosingByMVV(move) && staticExchangeEvaluation(pos, move) < 0 {
 				continue
 			}
 
 			savedLast := info.history.GetLastMovePlayed()
 			evalMove := info.evaluator.mustPrepareMove(pos, move)
 			ep, tag, hc, _ := pos.MakeMove(move)
+			info.prefetchTT(pos)
 			if isInCheck(pos, move.MovingPiece().Color()) {
 				pos.UnMakeMove(move, tag, ep, hc)
 				continue
 			}
+			if !info.startChild() {
+				pos.UnMakeMove(move, tag, ep, hc)
+				return stoppedSearchScore
+			}
 			info.evaluator.mustPushMadeMove(pos, evalMove, move, tag, ep, hc)
 			info.history.SetLastMovePlayed(move)
 			info.MoveStack[ply] = move
-
 			score := -quiescence(pos, -probcutBeta, -probcutBeta+1, ply+1, info)
 			if info.Stopped {
 				info.evaluator.mustPop()
@@ -2081,7 +2373,10 @@ func alphaBetaPV(pos *Position, depth int, ply int, alpha int, beta int, isPV bo
 
 			if score >= probcutBeta {
 				info.ProbcutPrunes++
-				return beta
+				if ProbCutV2 != 0 {
+					info.tt.Set(ttHash, move, scoreToTT(probcutNonMateScore(score, probcutBeta), ply), int8(probcutDepth), LowerBound, nodeTTPv)
+				}
+				return probcutCutoffScore(score, probcutBeta, beta)
 			}
 		}
 	}
@@ -2115,9 +2410,8 @@ func alphaBetaPV(pos *Position, depth int, ply int, alpha int, beta int, isPV bo
 		return 0
 	}
 
-	// Order moves, prioritizing TT move if available. Scores are written eagerly; the sort
-	// itself is driven incrementally inside the loop (selectNextMove) so the selection tail
-	// past a beta cutoff is never paid. Node-identical to a full sort (docs/10 T2a).
+	// Score the generated moves in place, prioritizing the TT move and deferring
+	// capture SEE. Select incrementally so a beta cutoff can skip the rest of the sort.
 	// prev2 (our side's previous move, for follow-up history) is constant for the
 	// whole node: [ply-2] belongs to a live ancestor suspended mid-loop.
 	prev2 := EmptyMove
@@ -2128,9 +2422,12 @@ func alphaBetaPV(pos *Position, depth int, ply int, alpha int, beta int, isPV bo
 	if T1104PriorBonus != 0 {
 		info.priorBonusTTStack[ply] = ttMove
 	}
-	ordered := frame.ordered[:]
+	ordered := moves
 	scores := frame.scores[:]
-	orderedCount, ttIndex := info.history.scoreMovesIntoBuffer(moves, ply, info.history.GetLastMovePlayed(), prev2, ttMove, ttHit, ordered, scores, pos, true, prev4, prev6)
+	// Every child restores this predecessor before the next sibling.
+	savedLast := info.history.GetLastMovePlayed()
+	orderedCount, ttIndex := info.history.scoreMovesIntoBuffer(moves, ply, savedLast, prev2, ttMove, ttHit, ordered, scores, pos, true, prev4, prev6)
+	scores = scores[:orderedCount]
 	info.MoveLoopNodes++
 	if ttIndex >= 0 {
 		info.TTMoveListed++
@@ -2142,7 +2439,6 @@ func alphaBetaPV(pos *Position, depth int, ply int, alpha int, beta int, isPV bo
 		// it. Keep this path-dependent floor out of position-only TT entries.
 		bestScore, bestMove = 0, cycleMove
 	}
-	moveCount := 0
 	legalTried := 0
 
 	// Track quiet/capture moves searched for history penalization (reused frame buffers)
@@ -2151,6 +2447,39 @@ func alphaBetaPV(pos *Position, depth int, ply int, alpha int, beta int, isPV bo
 	searchedCaptures := frame.captures[:]
 	searchedCaptureCount := 0
 	completedHistoryQuietCount := 0
+
+	// These pruning gates depend on the node, not on the moves it tries.
+	pruneNonPV := !isPV && !inCheck
+	lmp := pruneNonPV && SearchToggles.LMP && depth > 0 && depth < tuneLMPMaxDepth
+	var lmpThreshold int
+	if lmp {
+		lmpThreshold = max(0, lmpThresholdFor(depth, improving))
+	}
+	seeCaptures := lmrDepthPrune == 0 && pruneNonPV && SearchToggles.SEEPrune && depth <= tuneSEECaptureDepth
+	seeQuiets := lmrDepthPrune == 0 && pruneNonPV && SearchToggles.SEEPrune && depth <= tuneSEEQuietDepth
+	quietSEEMargin := -tuneSEEQuietSlope * depth
+	historyPrune := lmrDepthPrune == 0 && pruneNonPV && SearchToggles.HistPrune && depth <= tuneHistoryPruneDepth
+	// Material and history margins are for ordinary scores. A mate window
+	// needs quiet threats too, including moves that shorten a known mate.
+	pruneAtLMRDepth := lmrDepthPrune != 0 && pruneNonPV &&
+		alpha < MATE_IN_MAX && beta > -MATE_IN_MAX &&
+		(SearchToggles.Futility || SearchToggles.SEEPrune || SearchToggles.HistPrune)
+	reduceQuiets := SearchToggles.LMR && depth >= LMR_FULL_DEPTH && !inCheck
+	cutExtra := 0
+	if cutNode {
+		cutExtra = lmrCutNode
+	}
+	quietExtra := cutExtra
+	if lmrTTCapture != 0 && ttMove.IsCapture() {
+		quietExtra++
+	}
+	childPly := ply + 1
+	baseChildDepth := depth - 1
+	maxNodeDepth := depth + 1
+	if T1104_SINGULAR_DOUBLE != 0 {
+		maxNodeDepth++
+	}
+	maxNextDepth := info.RootDepth - childPly + EXTENSION_BUDGET
 
 	capturesScored := false // lazySEE: real capture scores not yet materialized
 	for oi := 0; oi < orderedCount; oi++ {
@@ -2166,19 +2495,19 @@ func alphaBetaPV(pos *Position, depth int, ply int, alpha int, beta int, isPV bo
 				scores[0], scores[ttIndex] = scores[ttIndex], scores[0]
 			}
 		} else {
-			// Capture SEE scores were deferred (lazySEE): materialize them once,
-			// immediately before the first selection compare. All scores are final
-			// before any comparison, so the emitted order is identical to eager
-			// scoring — but the ~88% of cutting nodes that cut on the hoisted TT
-			// move above never reach this line and skip ordering SEE entirely.
+			// The first selection after the TT swap also finalizes lazy SEE.
+			var best int
 			if !capturesScored {
-				materializeCaptureScores(ordered, scores, orderedCount, pos)
+				best = materializeCaptureScores(ordered, scores, oi, pos)
 				capturesScored = true
+			} else {
+				best = selectNextMoveKey(scores[oi:])
 			}
-			selectNextMove(ordered, scores, orderedCount, oi)
+			selectNextMoveByKey(ordered, scores, oi, best)
 		}
 		move := ordered[oi]
-		moveCount++
+		isCapture := move.IsCapture()
+		isQuiet := !isCapture && move.PromoType() == NoType
 
 		// Skip excluded move at the singular verification root only (ply-scoped so
 		// a coincidentally-identical move deeper in the verification subtree isn't
@@ -2190,7 +2519,7 @@ func alphaBetaPV(pos *Position, depth int, ply int, alpha int, beta int, isPV bo
 		// Check time before evaluating each move (now cheap to call). A stopped node
 		// returns like every other stop site: its partial result must not reach the
 		// TT or correction history.
-		if info.TimeManager != nil && info.TimeManager.ShouldStopSearch(depth) {
+		if info.checkSearchTime(depth, timeCheckActiveSearch) {
 			info.Stopped = true
 			return stoppedSearchScore
 		}
@@ -2206,28 +2535,72 @@ func alphaBetaPV(pos *Position, depth int, ply int, alpha int, beta int, isPV bo
 		// maneuvering moves that hold alpha on closed positions — pruning a killer/
 		// counter there fails the node low and triggers a re-search (the closed-
 		// position tree inflation the EBF probe flagged). Keep searching them.
-		if futilityPrune && !move.IsCapture() && move != ttMove && move.PromoType() == NoType && legalTried > 0 &&
-			!info.history.IsKillerMove(move, ply) && move != info.history.GetCounterMove(info.history.GetLastMovePlayed()) {
+		if futilityPrune && isQuiet && move != ttMove && legalTried > 0 &&
+			!info.history.IsKillerMove(move, ply) && move != info.history.GetCounterMove(savedLast) {
 			info.FutilityPrunes++
 			continue
 		}
 
 		// Late Move Pruning (LMP) - skip very late quiet moves at low depths
 		// Only apply in non-PV nodes, not in check, and for quiet moves
-		// Use legalTried (not moveCount) since moveCount includes illegal moves
-		if SearchToggles.LMP && !isPV && !inCheck && depth > 0 && depth < tuneLMPMaxDepth &&
-			!move.IsCapture() && move.PromoType() == NoType && move != ttMove && legalTried > 0 {
-			threshold := lmpThresholdFor(depth, improving)
-			if legalTried > threshold {
-				info.LMPPrunes++
-				continue
+		if lmp && isQuiet && move != ttMove && legalTried > lmpThreshold {
+			info.LMPPrunes++
+			continue
+		}
+
+		// Estimate the scout reduction using this move's legal ordinal if it
+		// survives pruning and legality. Preserve checks, promotions and moves
+		// that could escape a forced loss before applying the wider gates.
+		capReduction, quietReduction := -1, -1 // Negative means the estimate is still needed.
+		if pruneAtLMRDepth && legalTried > 0 && bestScore > -MATE_IN_MAX &&
+			move != ttMove && move.PromoType() == NoType && !wave2GivesCheck(&pos.Board, move) {
+			moveNumber := legalTried + 1
+			if isQuiet {
+				histScore := info.history.GetHistoryScore(move, savedLast, prev2, prev4, prev6)
+				killer := info.history.IsKillerMove(move, ply)
+				lmrDepth := depth
+				if reduceQuiets && moveNumber > LMR_MOVE_THRESHOLD {
+					quietReduction = quietMoveReduction(depth, moveNumber, isPV, improving, histScore, nodeTTPv, killer, quietExtra, cutNode)
+					lmrDepth -= quietReduction
+				}
+				if SearchToggles.Futility && lmrDepth <= tuneLMRFutilityDepth &&
+					!killer && move != info.history.GetCounterMove(savedLast) {
+					marginDepth := lmrDepth
+					if improving {
+						marginDepth += tuneFutilityImproving
+					}
+					margin := max(0, FUTILITY_MARGIN*marginDepth+histScore/tuneLMRFutilityHistDivisor)
+					if staticEval+margin <= alpha {
+						info.FutilityPrunes++
+						continue
+					}
+				}
+				if SearchToggles.SEEPrune && move.MovingPiece().Type() != King &&
+					staticExchangeEvaluation(pos, move) < -tuneLMRQuietSEESlope*lmrDepth*lmrDepth {
+					info.SEEQuietPrunes++
+					continue
+				}
+				if SearchToggles.HistPrune && lmrDepth <= tuneLMRHistoryPruneDepth &&
+					legalTried > tuneHistoryPruneMoves && histScore < -tuneLMRHistoryPruneSlope*lmrDepth {
+					info.HistPrunes++
+					continue
+				}
+			} else if SearchToggles.SEEPrune && move.MovingPiece().Type() != King && !seeNonLosingByMVV(move) {
+				history := info.history.captureHistoryScore(move)
+				capReduction = lmrCaptureReduction(pos, move, history, depth, moveNumber, isPV, improving, nodeTTPv, cutExtra)
+				lmrDepth := depth - capReduction
+				margin := max(0, tuneLMRCaptureSEESlope*lmrDepth+history/tuneLMRCaptureSEEHistDivisor)
+				if staticExchangeEvaluation(pos, move) < -margin {
+					info.SEECapPrunes++
+					continue
+				}
 			}
 		}
 
 		// SEE pruning for bad captures in main search
 		// Skip obviously losing captures at low depths (not in PV, not TT move).
 		// legalTried > 0 guard (F1): never prune before one legal move is searched.
-		if SearchToggles.SEEPrune && !isPV && !inCheck && depth <= tuneSEECaptureDepth && move.IsCapture() && move != ttMove && legalTried > 0 {
+		if seeCaptures && isCapture && move != ttMove && legalTried > 0 {
 			// Skip the full swap when the capture is provably non-losing (SEE >= 0 > -100).
 			if !seeNonLosingByMVV(move) && staticExchangeEvaluation(pos, move) < -tuneSEECaptureThreshold { // losing more than a pawn
 				info.SEECapPrunes++
@@ -2241,10 +2614,9 @@ func alphaBetaPV(pos *Position, depth int, ply int, alpha int, beta int, isPV bo
 		// larger losses. Exclude the TT move, promotions (tactical), and king
 		// moves — the king's infinite SEE weight poisons the swap, and a pinned
 		// enemy "attacker" of a king square may not be a legal capture.
-		if SearchToggles.SEEPrune && !isPV && !inCheck && depth <= tuneSEEQuietDepth &&
-			!move.IsCapture() && move != ttMove && move.PromoType() == NoType && legalTried > 0 {
+		if seeQuiets && isQuiet && move != ttMove && legalTried > 0 {
 			if mp := move.MovingPiece(); mp != WhiteKing && mp != BlackKing {
-				if staticExchangeEvaluation(pos, move) < -tuneSEEQuietSlope*depth {
+				if staticExchangeEvaluation(pos, move) < quietSEEMargin {
 					info.SEEQuietPrunes++
 					continue
 				}
@@ -2252,8 +2624,8 @@ func alphaBetaPV(pos *Position, depth int, ply int, alpha int, beta int, isPV bo
 		}
 
 		// History pruning: skip quiet moves with very bad history at low depths
-		if SearchToggles.HistPrune && !isPV && !inCheck && depth <= tuneHistoryPruneDepth && !move.IsCapture() && move.PromoType() == NoType && move != ttMove {
-			histScore := info.history.GetHistoryScore(move, info.history.GetLastMovePlayed(), prev2, prev4, prev6)
+		if historyPrune && isQuiet && move != ttMove {
+			histScore := info.history.GetHistoryScore(move, savedLast, prev2, prev4, prev6)
 			if histScore < -tuneHistoryPruneThreshold && legalTried > tuneHistoryPruneMoves { // Very bad history and not early move
 				info.HistPrunes++
 				continue
@@ -2266,16 +2638,16 @@ func alphaBetaPV(pos *Position, depth int, ply int, alpha int, beta int, isPV bo
 			continue
 		}
 
-		// Capture the predecessor move (the one that brought us into this node)
-		// so children see the correct lastMovePlayed for counter-move lookups,
-		// and extension logic uses the true parent move.
-		savedLast := info.history.GetLastMovePlayed()
-		capReduction := 0
-		if T1104_LMR_CAPTURES != 0 && !inCheck && move.IsCapture() {
-			capReduction = lmrCaptureReduction(pos, move, info.history.captureHistoryScore(move), depth, legalTried+1, isPV, improving, nodeTTPv)
+		if T1104_LMR_CAPTURES != 0 && !inCheck && isCapture && capReduction < 0 {
+			capReduction = lmrCaptureReduction(pos, move, info.history.captureHistoryScore(move), depth, legalTried+1, isPV, improving, nodeTTPv, cutExtra)
+		}
+		checkExtensionAllowed := true
+		if CheckExtSEE != 0 && depth > 1 && wave2GivesCheck(&pos.Board, move) {
+			checkExtensionAllowed = staticExchangeEvaluation(pos, move) >= 0
 		}
 		evalMove := info.evaluator.mustPrepareMove(pos, move)
 		ep, tag, hc, _ := pos.MakeMove(move)
+		info.prefetchTT(pos)
 		movingColor := move.MovingPiece().Color()
 		if isInCheck(pos, movingColor) {
 			pos.UnMakeMove(move, tag, ep, hc)
@@ -2287,7 +2659,7 @@ func alphaBetaPV(pos *Position, depth int, ply int, alpha int, beta int, isPV bo
 		legalTried++
 
 		// Track quiet moves for history penalization
-		if !move.IsCapture() && move.PromoType() == NoType && searchedQuietCount < 64 {
+		if isQuiet && searchedQuietCount < 64 {
 			searchedQuiets[searchedQuietCount] = move
 			searchedQuietCount++
 		}
@@ -2295,7 +2667,7 @@ func alphaBetaPV(pos *Position, depth int, ply int, alpha int, beta int, isPV bo
 			h1AppendCompletedQuiet(&frame.completedHistoryQuiets, &completedHistoryQuietCount, move)
 		}
 		// Track captures for capture-history penalization
-		if move.IsCapture() && searchedCaptureCount < 64 {
+		if isCapture && searchedCaptureCount < 64 {
 			searchedCaptures[searchedCaptureCount] = move
 			searchedCaptureCount++
 		}
@@ -2307,10 +2679,11 @@ func alphaBetaPV(pos *Position, depth int, ply int, alpha int, beta int, isPV bo
 		givesCheck := pos.IsInCheck()
 
 		// Compute next depth with check extension
-		nextDepth := depth - 1
-		if givesCheck && depth > 1 {
+		nextDepth := baseChildDepth
+		if givesCheck && depth > 1 && checkExtensionAllowed {
 			nextDepth++
 			info.CheckExtensions++
+			info.ExtensionPlies++
 		}
 
 		// A9: recapture extension REMOVED (probe). It was NGN's #1 extension source
@@ -2324,7 +2697,7 @@ func alphaBetaPV(pos *Position, depth int, ply int, alpha int, beta int, isPV bo
 		// (autopsy) without being immediate promotion threats; the real tactical urgency
 		// is the about-to-queen push. pos is post-MakeMove, so the pushed pawn sits on its
 		// destination; it is passed iff its front span is clear of enemy pawns.
-		if move.MovingPiece().Type() == Pawn && !move.IsCapture() {
+		if move.MovingPiece().Type() == Pawn && !isCapture {
 			dest := int(move.Destination())
 			destRank := dest / 8
 			color := move.MovingPiece().Color()
@@ -2338,6 +2711,7 @@ func alphaBetaPV(pos *Position, depth int, ply int, alpha int, beta int, isPV bo
 				if passedPawnFrontSpan[color][dest]&oppPawns == 0 && nextDepth+1 <= depth {
 					nextDepth++
 					info.PassedPawnExtensions++
+					info.ExtensionPlies++
 				}
 			}
 		}
@@ -2364,18 +2738,24 @@ func alphaBetaPV(pos *Position, depth int, ply int, alpha int, beta int, isPV bo
 			// position with the singular move excluded. Hide this node's own
 			// repetition-stack entry so the re-entry doesn't match its own hash
 			// and bail out with a bogus draw (0) before doing any work.
-			info.RepStackLen--
+			info.RepStackLen = savedRepLen
 			singularScore := alphaBetaPV(pos, singularDepth, ply, singularBeta-1, singularBeta, false, true, cutNode, info)
-			info.RepStackLen++
+			info.RepStackLen = repLen
 			info.ExcludedMove = EmptyMove
 			if info.Stopped {
 				return stoppedSearchScore
+			}
+			if multiCut != 0 && singularScore >= singularBeta && singularBeta >= beta {
+				// The move is still unmade. The alternative already proved the cutoff.
+				info.history.SetLastMovePlayed(savedLast)
+				return singularBeta
 			}
 
 			// Re-make our move and restore the global to it for children.
 			// The verification re-entry ran at this same ply and overwrote
 			// MoveStack[ply] with its own moves; restore ours.
 			ep, tag, hc, _ = pos.MakeMove(move)
+			info.prefetchTT(pos)
 			info.evaluator.mustPushMadeMove(pos, evalMove, move, tag, ep, hc)
 			info.history.SetLastMovePlayed(move)
 			info.MoveStack[ply] = move
@@ -2386,20 +2766,22 @@ func alphaBetaPV(pos *Position, depth int, ply int, alpha int, beta int, isPV bo
 			if extension := singularExtension(singularScore, singularBeta, isPV); extension > 0 {
 				nextDepth += extension
 				info.SingularExtensions++
+				info.ExtensionPlies += uint64(extension)
+			} else if multiCut != 0 {
+				reduction := 0
+				if cutNode {
+					reduction = multiCutCutReduction
+				}
+				if ttEval >= beta {
+					reduction = max(reduction, multiCutTTReduction)
+				}
+				nextDepth = max(0, nextDepth-reduction)
 			} else if !isPV && ttEval >= beta {
-				// Singular-neg-ext (W-SE2): the verification failed high — another move
-				// also reached singularBeta — and the TT eval already exceeds beta, so
-				// this is very likely a multi-good-move cut-node. Shave a ply instead of
-				// searching full depth (multicut-LITE; the return-beta multicut stays
-				// rejected, the A3 lesson). Non-PV only — never reduce a PV node.
+				// Preserve the existing W-SE2 reduction when MultiCut is off.
 				nextDepth--
 			}
 		}
 
-		maxNodeDepth := depth + 1
-		if T1104_SINGULAR_DOUBLE != 0 {
-			maxNodeDepth = depth + 2
-		}
 		if nextDepth > maxNodeDepth {
 			nextDepth = maxNodeDepth
 		}
@@ -2414,30 +2796,36 @@ func alphaBetaPV(pos *Position, depth int, ply int, alpha int, beta int, isPV bo
 		// the line terminates. Generous enough to leave normal tactical search
 		// untouched (verified node-identical on Kiwipete d10-12), finite enough that
 		// the C4/C5 LMR-rescan vectors can no longer recurse without bound.
-		if maxNextDepth := info.RootDepth - (ply + 1) + EXTENSION_BUDGET; nextDepth > maxNextDepth {
+		if nextDepth > maxNextDepth {
 			nextDepth = maxNextDepth
 			info.ExtBudgetClamps++
 		}
 
 		var score int
+		appliedExtension := 0
+		availableExtension := max(0, nextDepth-baseChildDepth)
+		if !info.startChild() {
+			info.evaluator.mustPop()
+			pos.UnMakeMove(move, tag, ep, hc)
+			info.history.SetLastMovePlayed(savedLast)
+			return stoppedSearchScore
+		}
 
 		// Enhanced Principal Variation Search (PVS) with PV-node optimization
 		if legalTried == 1 {
 			// First move: search with full window and PV flag
-			score = -alphaBetaPV(pos, nextDepth, ply+1, -beta, -alpha, isPV, true, !isPV && !cutNode, info)
+			appliedExtension = availableExtension
+			score = -alphaBetaPV(pos, nextDepth, childPly, -beta, -alpha, isPV, true, !isPV && !cutNode, info)
 		} else {
 			// Non-first moves: enhanced PVS with PV-aware reductions
 
-			// PV-aware Late Move Reductions (use legalTried, not moveCount which includes illegal moves)
+			// PV-aware Late Move Reductions count only legal moves.
 			reduction := 0
-			if SearchToggles.LMR && depth >= LMR_FULL_DEPTH && legalTried > LMR_MOVE_THRESHOLD &&
-				!move.IsCapture() && move.PromoType() == NoType && !inCheck && !givesCheck {
-
-				histScore := info.history.GetHistoryScore(move, savedLast, prev2, prev4, prev6)
-				if T1104_LMR_FRACTIONAL != 0 {
-					reduction = quietLMRFractionalReduction(depth, legalTried, isPV, improving, histScore, nodeTTPv, info.history.IsKillerMove(move, ply), cutNode)
-				} else {
-					reduction = quietLMRReduction(depth, legalTried, isPV, improving, histScore, nodeTTPv, info.history.IsKillerMove(move, ply))
+			if reduceQuiets && legalTried > LMR_MOVE_THRESHOLD && isQuiet && !givesCheck {
+				reduction = quietReduction
+				if reduction < 0 {
+					histScore := info.history.GetHistoryScore(move, savedLast, prev2, prev4, prev6)
+					reduction = quietMoveReduction(depth, legalTried, isPV, improving, histScore, nodeTTPv, info.history.IsKillerMove(move, ply), quietExtra, cutNode)
 				}
 				// Track LMR usage
 				if reduction > 0 {
@@ -2453,15 +2841,19 @@ func alphaBetaPV(pos *Position, depth int, ply int, alpha int, beta int, isPV bo
 				info.LMRPliesSum += uint64(reduction)
 			}
 
-			// Compute reduced depth (check extension already applied via nextDepth)
-			reducedDepth := depth - 1 - reduction
-			if reducedDepth >= depth {
-				reducedDepth = depth - 1 - reduction
+			scoutDepth := baseChildDepth
+			if LateExt != 0 {
+				scoutDepth = nextDepth
+				appliedExtension = availableExtension
 			}
+			reducedDepth := scoutDepth - reduction
 
 			// Search with null window first (not PV)
 			info.NullWindowScouts++
-			score = -alphaBetaPV(pos, reducedDepth, ply+1, -alpha-1, -alpha, false, true, true, info)
+			if info.scoutDepthObserver != nil {
+				info.scoutDepthObserver(move, ply, legalTried, reducedDepth, isPV, givesCheck)
+			}
+			score = -alphaBetaPV(pos, reducedDepth, childPly, -alpha-1, -alpha, false, true, true, info)
 			if info.Stopped {
 				info.evaluator.mustPop()
 				pos.UnMakeMove(move, tag, ep, hc)
@@ -2473,13 +2865,13 @@ func alphaBetaPV(pos *Position, depth int, ply int, alpha int, beta int, isPV bo
 			// under-counted the move, so re-verify it at full depth with the null
 			// window. This must NOT be gated by score<beta — in a non-PV node
 			// beta==alpha+1, so that guard was never satisfiable and reduced fail-highs
-			// went UNVERIFIED in ~99% of the tree (reduced cutoffs taken on faith, and
-			// the check extension in nextDepth never actually applied off the PV). The
-			// per-path extension budget bounds the check recursion this re-search opens.
+			// went unverified in most of the tree. The per-path extension budget
+			// bounds the check recursion this re-search opens.
 			if reduction > 0 && score > alpha {
 				info.LMRReSearches++
 				verifyDepth := lmrVerificationDepth(nextDepth, depth, ply, info.RootDepth, score, bestScore, alpha)
-				score = -alphaBetaPV(pos, verifyDepth, ply+1, -alpha-1, -alpha, false, true, !cutNode, info)
+				appliedExtension = max(appliedExtension, min(availableExtension, verifyDepth-baseChildDepth))
+				score = -alphaBetaPV(pos, verifyDepth, childPly, -alpha-1, -alpha, false, true, !cutNode, info)
 				if info.Stopped {
 					info.evaluator.mustPop()
 					pos.UnMakeMove(move, tag, ep, hc)
@@ -2491,7 +2883,8 @@ func alphaBetaPV(pos *Position, depth int, ply int, alpha int, beta int, isPV bo
 			// window, so only there does an in-window score need its exact value.
 			if isPV && score > alpha && score < beta {
 				info.PVReSearches++
-				score = -alphaBetaPV(pos, nextDepth, ply+1, -beta, -alpha, isPV, true, false, info)
+				appliedExtension = availableExtension
+				score = -alphaBetaPV(pos, nextDepth, childPly, -beta, -alpha, isPV, true, false, info)
 				if info.Stopped {
 					info.evaluator.mustPop()
 					pos.UnMakeMove(move, tag, ep, hc)
@@ -2500,6 +2893,7 @@ func alphaBetaPV(pos *Position, depth int, ply int, alpha int, beta int, isPV bo
 				}
 			}
 		}
+		info.AppliedExtensionPlies += uint64(appliedExtension)
 
 		info.evaluator.mustPop()
 
@@ -2510,7 +2904,7 @@ func alphaBetaPV(pos *Position, depth int, ply int, alpha int, beta int, isPV bo
 		if info.Stopped {
 			return stoppedSearchScore
 		}
-		if !info.countNode() {
+		if !info.countLegacyNode() {
 			return stoppedSearchScore
 		}
 
@@ -2562,7 +2956,7 @@ func alphaBetaPV(pos *Position, depth int, ply int, alpha int, beta int, isPV bo
 			case ttHit && move == ttMove:
 				cutClass = 0
 				info.CutByTT++
-			case move.IsCapture():
+			case isCapture:
 				cutClass = 1
 				info.CutByCapture++
 			case move.PromoType() != NoType:
@@ -2614,7 +3008,7 @@ func alphaBetaPV(pos *Position, depth int, ply int, alpha int, beta int, isPV bo
 
 			// Capture history: reward a cutting capture, penalize tried captures that
 			// didn't cut (whether the cutoff move was a capture or a quiet).
-			if move.IsCapture() {
+			if isCapture {
 				info.history.UpdateCaptureHistory(move, depth)
 			}
 			for i := 0; i < searchedCaptureCount; i++ {
@@ -2624,16 +3018,13 @@ func alphaBetaPV(pos *Position, depth int, ply int, alpha int, beta int, isPV bo
 			}
 
 			// Learn the pawn-structure + non-pawn + minor corrections from this fail-high before returning.
-			info.history.maybeUpdatePawnCorrection(stm, corrIdx, corrStaticEval, bestScore, beta, depth, bestMove, inCheck)
-			info.history.maybeUpdateNonPawnCorrection(stm, nonPawnCorrIdx, corrStaticEval, bestScore, beta, depth, bestMove, inCheck)
-			info.history.maybeUpdateMinorCorrection(stm, minorCorrIdx, corrStaticEval, bestScore, beta, depth, bestMove, inCheck)
-			info.history.maybeUpdateMore(pos, previous, corrStaticEval, bestScore, beta, depth, bestMove, inCheck)
+			info.updateCorrections(pos, previous, corrIdx, nonPawnCorrIdx, minorCorrIdx, corrStaticEval, bestScore, beta, depth, bestMove, inCheck, LowerBound)
 
 			// Store in transposition table as Lower Bound (Cut-Node). Skip at the
 			// singular verification root: its result is a move-excluded search and
 			// would corrupt the real entry for this position.
 			if !inSingular {
-				info.tt.Set(hash, move, scoreToTT(score, ply), int8(depth), LowerBound, nodeTTPv)
+				info.tt.Set(ttHash, move, scoreToTT(score, ply), int8(depth), LowerBound, nodeTTPv)
 			}
 			return score
 		}
@@ -2645,6 +3036,10 @@ func alphaBetaPV(pos *Position, depth int, ply int, alpha int, beta int, isPV bo
 
 	// Check for checkmate/stalemate: no legal moves were found
 	if legalTried == 0 {
+		if multiCutVerification {
+			// Excluding the only legal move does not establish a draw or a cutoff.
+			return origAlpha
+		}
 		if inCheck {
 			// Checkmate - distance from root is `ply` directly.
 			mateDistance := ply
@@ -2678,18 +3073,7 @@ func alphaBetaPV(pos *Position, depth int, ply int, alpha int, beta int, isPV bo
 		info.rewardPriorQuiet(depth, ply, incomingAlpha, bestScore)
 	}
 
-	// Learn the pawn-structure + non-pawn + minor corrections from the completed search of this node.
-	// A fail-low with one move excluded is not an upper bound for the ordinary
-	// position. Fail-high learning above remains valid: a restricted lower
-	// bound is also a lower bound for the full move set.
-	if !inSingular {
-		info.history.maybeUpdatePawnCorrection(stm, corrIdx, corrStaticEval, bestScore, beta, depth, bestMove, inCheck)
-		info.history.maybeUpdateNonPawnCorrection(stm, nonPawnCorrIdx, corrStaticEval, bestScore, beta, depth, bestMove, inCheck)
-		info.history.maybeUpdateMinorCorrection(stm, minorCorrIdx, corrStaticEval, bestScore, beta, depth, bestMove, inCheck)
-		info.history.maybeUpdateMore(pos, previous, corrStaticEval, bestScore, beta, depth, bestMove, inCheck)
-	}
-
-	// Store in transposition table
+	// Classify the completed search before learning or storing its bound.
 	var nodeType NodeType
 	if bestScore <= origAlpha {
 		// No move improved alpha - Upper Bound (All-Node)
@@ -2701,11 +3085,18 @@ func alphaBetaPV(pos *Position, depth int, ply int, alpha int, beta int, isPV bo
 		nodeType = Exact
 		info.PVNodesExact++
 	}
+	// Learn the pawn-structure + non-pawn + minor corrections from the completed search of this node.
+	// A fail-low with one move excluded is not an upper bound for the ordinary
+	// position. Fail-high learning above remains valid: a restricted lower
+	// bound is also a lower bound for the full move set.
+	if !inSingular {
+		info.updateCorrections(pos, previous, corrIdx, nonPawnCorrIdx, minorCorrIdx, corrStaticEval, bestScore, beta, depth, bestMove, inCheck, nodeType)
+	}
 
 	// Skip the store at the singular verification root (move-excluded result must
 	// not overwrite the real entry for this position).
 	if !inSingular && (cycleMove == EmptyMove || bestScore > 0) {
-		info.tt.Set(hash, bestMove, scoreToTT(bestScore, ply), int8(depth), nodeType, nodeTTPv)
+		info.tt.Set(ttHash, bestMove, scoreToTT(bestScore, ply), int8(depth), nodeType, nodeTTPv)
 	}
 	return bestScore
 }
@@ -2754,23 +3145,26 @@ func appendQuietPromotions(pos *Position, moves []Move) int {
 }
 
 func quiescenceWithDepth(pos *Position, alpha int, beta int, ply int, info *SearchInfo, qDepth int) int {
+	return searchQuiescence(pos, alpha, beta, ply, info, qDepth, true)
+}
+
+func searchQuiescence(pos *Position, alpha int, beta int, ply int, info *SearchInfo, qDepth int, allowTTCutoff bool) int {
+	info.recordChildEntry()
 	if ply > info.SelDepth {
 		info.SelDepth = ply
 	}
 	if ply >= MaximumDepth {
-		return info.evaluator.SearchSTM(pos)
+		return info.evaluator.searchStaticEval(pos)
 	}
 
-	// Fixed-node and external cancellation share one stop bit. Attribute before
-	// unwinding so a node limit cannot be relabeled as an external stop.
-	if info.shouldStopForControl() {
+	if info.shouldStopForControl(NodeCountOnce == 0) {
 		info.Stopped = true
 		return stoppedSearchScore
 	}
 	// Capture/evasion trees can run for many nodes without returning to the
 	// main search. They must observe the clock too; depth 0 checks the hard
 	// tournament deadline without applying an iteration's soft stop.
-	if info.TimeManager != nil && info.TimeManager.ShouldStopSearch(0) {
+	if info.checkSearchTime(0, timeCheckActiveSearch) {
 		info.Stopped = true
 		return stoppedSearchScore
 	}
@@ -2779,6 +3173,7 @@ func quiescenceWithDepth(pos *Position, alpha int, beta int, ply int, info *Sear
 	if score, drawn := searchDrawScore(pos, ply, hash, info); drawn {
 		return score
 	}
+	allowTTCutoff = allowTTCutoff && (QPVTTCut == 0 || beta-alpha <= 1)
 	cycleMove := cuckooRepetitionMove(pos, ply, alpha, hash, info)
 	if cycleMove != EmptyMove {
 		alpha = 0
@@ -2798,39 +3193,39 @@ func quiescenceWithDepth(pos *Position, alpha int, beta int, ply int, info *Sear
 	// The extra choices change the depth-0 bound. Isolate their entries from
 	// capture-only descendants, and retain the ordinary hash move for ordering.
 	qchecks := W2QChecks == 1 && qDepth == 0 && !inCheck
-	ttHash := hash
-	if qchecks {
-		ttHash ^= wave2QChecksTTKey
-	}
-	ttMove, ttEvalRaw, _, ttNodeType, ttHit, ttPvEntry := info.tt.Get(hash)
+	ttHash := info.ttKey(hash, pos.HalfMoveClock)
+	ttMove, ttEvalRaw, _, ttNodeType, ttHit, ttPvEntry := info.tt.Get(ttHash)
 	if qchecks {
 		// Preserve exactly the ordinary noisy ordering hint even if the
 		// enhanced entry's best move is a quiet check.
+		ttHash ^= wave2QChecksTTKey
 		_, ttEvalRaw, _, ttNodeType, ttHit, ttPvEntry = info.tt.Get(ttHash)
 	}
 	info.QTTProbes++
 	if ttHit && (cycleMove == EmptyMove || scoreFromTT(ttEvalRaw, ply) >= 0) {
 		info.QTTHits++
-		ttEval := scoreFromTT(ttEvalRaw, ply)
-		switch ttNodeType {
-		case Exact:
-			info.QTTCutoffs++
-			return ttEval
-		case LowerBound:
-			if ttEval >= beta {
+		if allowTTCutoff {
+			ttEval := scoreFromTT(ttEvalRaw, ply)
+			switch ttNodeType {
+			case Exact:
 				info.QTTCutoffs++
 				return ttEval
-			}
-		case UpperBound:
-			if ttEval <= alpha {
-				info.QTTCutoffs++
-				return ttEval
+			case LowerBound:
+				if ttEval >= beta {
+					info.QTTCutoffs++
+					return ttEval
+				}
+			case UpperBound:
+				if ttEval <= alpha {
+					info.QTTCutoffs++
+					return ttEval
+				}
 			}
 		}
 	}
 
 	info.QNodes++
-	if !info.countNode() {
+	if !info.countLegacyNode() {
 		return stoppedSearchScore
 	}
 
@@ -2862,10 +3257,21 @@ func quiescenceWithDepth(pos *Position, alpha int, beta int, ply int, info *Sear
 	if inCheck {
 		moveBuffer := qframe.moveBuffer[:]
 		moveCount := GenerateMovesIntoBuffer(pos, moveBuffer)
+		scores := qframe.scores[:moveCount]
 
 		// Move ttMove to the front if it's among the legal moves. Cheap O(n)
 		// pass that pays off when the TT suggestion produces an early cutoff.
-		if ttMove != EmptyMove {
+		if QEvasionOrder != 0 {
+			previous, prev2 := EmptyMove, EmptyMove
+			if ply > 0 {
+				previous = info.MoveStack[ply-1]
+			}
+			if ply >= 2 {
+				prev2 = info.MoveStack[ply-2]
+			}
+			prev4, prev6 := info.contPlies(ply)
+			info.history.scoreMovesIntoBuffer(moveBuffer[:moveCount], ply, previous, prev2, ttMove, ttHit, moveBuffer, scores, pos, false, prev4, prev6)
+		} else if ttMove != EmptyMove {
 			for i := 0; i < moveCount; i++ {
 				if moveBuffer[i] == ttMove {
 					moveBuffer[0], moveBuffer[i] = moveBuffer[i], moveBuffer[0]
@@ -2881,23 +3287,31 @@ func quiescenceWithDepth(pos *Position, alpha int, beta int, ply int, info *Sear
 		legalMoves := 0
 
 		for i := 0; i < moveCount; i++ {
+			if QEvasionOrder != 0 {
+				selectNextMove(moveBuffer, scores, moveCount, i)
+			}
 			move := moveBuffer[i]
 			if move.IsCastle() && !isLegalCastle(pos, move) {
 				continue
 			}
 			evalMove := info.evaluator.mustPrepareMove(pos, move)
 			ep, tag, hc, _ := pos.MakeMove(move)
+			info.prefetchTT(pos)
 			if isInCheck(pos, move.MovingPiece().Color()) {
 				pos.UnMakeMove(move, tag, ep, hc)
 				continue
 			}
+			if !info.startChild() {
+				pos.UnMakeMove(move, tag, ep, hc)
+				return stoppedSearchScore
+			}
 			info.evaluator.mustPushMadeMove(pos, evalMove, move, tag, ep, hc)
 			legalMoves++
 
-			if T1104CorrMore != 0 && ply < MaximumDepth {
+			if T1104CorrMore != 0 || QEvasionOrder != 0 {
 				info.MoveStack[ply] = move
 			}
-			score := -quiescenceWithDepth(pos, -beta, -alpha, ply+1, info, qDepth+1)
+			score := -searchQuiescence(pos, -beta, -alpha, ply+1, info, qDepth+1, true)
 			info.evaluator.mustPop()
 			pos.UnMakeMove(move, tag, ep, hc)
 			if info.Stopped {
@@ -2909,7 +3323,7 @@ func quiescenceWithDepth(pos *Position, alpha int, beta int, ply int, info *Sear
 			}
 			if score >= beta {
 				info.QBetaCutoffs++
-				return beta
+				return failHighScore(score, beta)
 			}
 			if score > alpha {
 				alpha = score
@@ -2927,30 +3341,33 @@ func quiescenceWithDepth(pos *Position, alpha int, beta int, ply int, info *Sear
 		return bestScore
 	}
 
-	// Not in check. A legal pawn push proves this is not stalemate without
-	// generating every piece's moves. Fall back to the full probe when needed.
-	if !hasLegalPawnPush(pos) {
-		moveBuffer := qframe.moveBuffer[:]
-		moveCount := GenerateMovesIntoBuffer(pos, moveBuffer)
-		hasLegalMove := false
-		for i := 0; i < moveCount && !hasLegalMove; i++ {
-			move := moveBuffer[i]
-			if move.IsCastle() {
-				hasLegalMove = isLegalCastle(pos, move)
-			} else {
-				// Board-only make: this legality probe reads nothing but the board
-				// (isInCheck), so the hash/tag/clock/InCheck-tag bookkeeping of the
-				// full MakeMove — paid at EVERY horizon entry — is skipped.
-				pos.partialMakeMove(move)
-				if !isInCheck(pos, move.MovingPiece().Color()) {
-					hasLegalMove = true
+	// A legal pawn push settles the probe without full move generation.
+	if QNoStalemate == 0 {
+		info.QStalemateProbes++
+		if !hasLegalPawnPush(pos) {
+			moveBuffer := qframe.moveBuffer[:]
+			moveCount := GenerateMovesIntoBuffer(pos, moveBuffer)
+			hasLegalMove := false
+			for i := 0; i < moveCount && !hasLegalMove; i++ {
+				move := moveBuffer[i]
+				if move.IsCastle() {
+					hasLegalMove = isLegalCastle(pos, move)
+				} else {
+					// Board-only make: this legality probe reads nothing but the board
+					// (isInCheck), so the hash/tag/clock/InCheck-tag bookkeeping of the
+					// full MakeMove — paid at EVERY horizon entry — is skipped.
+					pos.partialMakeMove(move)
+					if !isInCheck(pos, move.MovingPiece().Color()) {
+						hasLegalMove = true
+					}
+					pos.partialUnMakeMove(move)
 				}
-				pos.partialUnMakeMove(move)
 			}
-		}
-		if !hasLegalMove {
-			// Stalemate is a draw regardless of material balance.
-			return 0
+			if !hasLegalMove {
+				// Stalemate is a draw regardless of material balance.
+				info.QStalemates++
+				return 0
+			}
 		}
 	}
 
@@ -2968,7 +3385,8 @@ func quiescenceWithDepth(pos *Position, alpha int, beta int, ply int, info *Sear
 	// bound supplies a floor and an upper bound supplies a ceiling; each only
 	// replaces the estimate in that direction. Keep mate-distance scores out
 	// of static margins. Check, draw and cancellation handling precede this.
-	if ttHit {
+	// The same cutoff guard applies here because stand-pat can return at beta.
+	if allowTTCutoff && ttHit {
 		boundScore := scoreFromTT(ttEvalRaw, ply)
 		if abs(boundScore) < MATE_IN_MAX &&
 			((ttNodeType == LowerBound && boundScore > standPat) ||
@@ -2978,7 +3396,7 @@ func quiescenceWithDepth(pos *Position, alpha int, beta int, ply int, info *Sear
 	}
 	if standPat >= beta {
 		info.QStandPatCuts++
-		return beta
+		return failHighScore(standPat, beta)
 	}
 
 	bestScore := standPat
@@ -3045,19 +3463,24 @@ func quiescenceWithDepth(pos *Position, alpha int, beta int, ply int, info *Sear
 
 		evalMove := info.evaluator.mustPrepareMove(pos, move)
 		ep, tag, hc, _ := pos.MakeMove(move)
+		info.prefetchTT(pos)
 		if isInCheck(pos, move.MovingPiece().Color()) {
 			pos.UnMakeMove(move, tag, ep, hc)
 			continue
+		}
+		if !info.startChild() {
+			pos.UnMakeMove(move, tag, ep, hc)
+			return stoppedSearchScore
 		}
 		info.evaluator.mustPushMadeMove(pos, evalMove, move, tag, ep, hc)
 		if i >= captureCount {
 			info.QChecksSearched++
 		}
 
-		if T1104CorrMore != 0 && ply < MaximumDepth {
+		if T1104CorrMore != 0 || QEvasionOrder != 0 {
 			info.MoveStack[ply] = move
 		}
-		score := -quiescenceWithDepth(pos, -beta, -alpha, ply+1, info, qDepth+1)
+		score := -searchQuiescence(pos, -beta, -alpha, ply+1, info, qDepth+1, true)
 		info.evaluator.mustPop()
 		pos.UnMakeMove(move, tag, ep, hc)
 		if info.Stopped {
@@ -3077,9 +3500,10 @@ func quiescenceWithDepth(pos *Position, alpha int, beta int, ply int, info *Sear
 			// preserving it is free — and dropping it would let a depth-0 store erase a
 			// mark the main search had earned, silently weakening the LMR adjustment on
 			// exactly the nodes it is meant to protect. (SF preserves ttPv likewise.)
-			info.tt.Set(ttHash, bestMove, scoreToTT(beta, ply), 0, LowerBound, ttHit && ttPvEntry)
+			cutoffScore := failHighScore(score, beta)
+			info.tt.Set(ttHash, bestMove, scoreToTT(cutoffScore, ply), 0, LowerBound, ttHit && ttPvEntry)
 			info.QSearchTTStores++
-			return beta
+			return cutoffScore
 		}
 		if score > alpha {
 			alpha = score

@@ -11,7 +11,9 @@ func (c ngnn3Context) feature(base int) int {
 	return int(c.bucket)*ngnn1Features + (base ^ int(c.mirror))
 }
 
-func (n *NGNN1Network) kingInputs() bool { return n.version == 3 || n.version == 6 }
+func (n *NGNN1Network) kingInputs() bool {
+	return n.version == 3 || n.version == 6 || n.version == 7 || n.paired != nil || (n.specOutput != nil && n.kingBuckets > 0)
+}
 
 func (n *NGNN1Network) featureCount() int {
 	if n.kingInputs() || n.version == 5 {
@@ -24,7 +26,11 @@ func (n *NGNN1Network) validKingLayout() bool {
 	if !n.kingInputs() && n.version != 5 {
 		return true
 	}
-	if n.kingBuckets < 1 || n.kingBuckets > 8 {
+	limit := 8
+	if n.specOutput != nil {
+		limit = 64
+	}
+	if n.kingBuckets < 1 || n.kingBuckets > limit {
 		return false
 	}
 	for _, b := range n.kingMap {
@@ -43,7 +49,11 @@ func (n *NGNN1Network) contextAt(king Square, perspective Color) ngnn3Context {
 	mirror := uint8(0)
 	if k&7 >= 4 {
 		mirror = 7
-		k ^= 7
+		// Native king maps use the mirrored king square. The ngn-i16le
+		// encoding indexes its descriptor map before mirroring features.
+		if n.specOutput == nil {
+			k ^= 7
+		}
 	}
 	return ngnn3Context{bucket: n.kingMap[k], mirror: mirror}
 }

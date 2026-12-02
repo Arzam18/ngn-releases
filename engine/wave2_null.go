@@ -8,6 +8,24 @@ var W2NullVerify = 0
 // Adoption requires a completed strength gate; shipped off.
 var W2NullMargin = 0
 
+var (
+	nmpAllNodes       = 0
+	nmpSurplus        = 0
+	nmpSurplusDivisor = 200
+	nmpSurplusCap     = 2
+	nmpVerifyDepth    = 14
+)
+
+func nullSurplusReduction(eval, correctedStaticEval, beta int) int {
+	if nmpSurplus == 0 {
+		return wave2NullMargin(correctedStaticEval, beta)
+	}
+	if abs(eval) >= MATE_IN_MAX || abs(beta) >= MATE_IN_MAX {
+		return 0
+	}
+	return min(nmpSurplusCap, max(0, (eval-beta)/nmpSurplusDivisor))
+}
+
 func wave2NullMargin(correctedStaticEval, beta int) int {
 	if W2NullMargin == 0 || W2NullVerify == 0 ||
 		correctedStaticEval == unknownStaticEval ||
@@ -22,7 +40,10 @@ func (info *SearchInfo) allowNullMove(alpha, beta int) bool {
 	if info.nullVerification {
 		return false
 	}
-	return W2NullVerify == 0 || (info.ExcludedMove == EmptyMove &&
+	if (nmpAllNodes != 0 || nmpSurplus != 0) && abs(beta) >= MATE_IN_MAX {
+		return false
+	}
+	return (W2NullVerify == 0 && nmpSurplus == 0) || (info.ExcludedMove == EmptyMove &&
 		abs(alpha) < MATE_IN_MAX && abs(beta) < MATE_IN_MAX)
 }
 
@@ -36,18 +57,26 @@ func (info *SearchInfo) searchNull(pos *Position, depth, ply, alpha, beta int, i
 // Preserve path slots even when the speculative null subtree explores real moves.
 // The default-off path keeps the original search without the array snapshots.
 func (info *SearchInfo) searchNullChild(pos *Position, depth, ply, alpha, beta int, cutNode bool) int {
-	if W2NullVerify == 0 {
+	if W2NullVerify == 0 && nmpSurplus == 0 {
 		return info.searchNull(pos, depth, ply, alpha, beta, false, false, cutNode)
 	}
-	savedMoves, savedEvals := info.MoveStack, info.StaticEvalStack
-	defer func() { info.MoveStack, info.StaticEvalStack = savedMoves, savedEvals }()
+	savedMoves, savedEvals, savedAlternate := info.MoveStack, info.StaticEvalStack, info.alternateEvalStack
+	defer func() {
+		info.MoveStack, info.StaticEvalStack, info.alternateEvalStack = savedMoves, savedEvals, savedAlternate
+	}()
 	return info.searchNull(pos, depth, ply, alpha, beta, false, false, cutNode)
 }
 
 // Called only after undoing the null move and restoring evaluator and predecessor.
-func (info *SearchInfo) verifyNullCutoff(pos *Position, depth, ply, beta int, cutNode bool) bool {
-	if W2NullVerify == 0 || depth < 8 {
-		return true
+func (info *SearchInfo) verifyNullCutoff(pos *Position, depth, ply, beta, nullScore int, cutNode bool, parentRepLen int) (int, bool) {
+	verifyDepth := 8
+	if nmpSurplus != 0 {
+		verifyDepth = nmpVerifyDepth
+	} else if W2NullVerify == 0 {
+		return nullScore, true
+	}
+	if depth < verifyDepth {
+		return nullScore, true
 	}
 	verificationDepth := depth - NULL_MOVE_R
 	if verificationDepth < 1 {
@@ -59,25 +88,25 @@ func (info *SearchInfo) verifyNullCutoff(pos *Position, depth, ply, beta int, cu
 	// move slots. Suppression covers every descendant, even when canNull is true.
 	savedSuppression := info.nullVerification
 	savedRepLen := info.RepStackLen
-	savedMoves, savedEvals := info.MoveStack, info.StaticEvalStack
+	savedMoves, savedEvals, savedAlternate := info.MoveStack, info.StaticEvalStack, info.alternateEvalStack
 	savedLast := info.history.GetLastMovePlayed()
 	defer func() {
 		info.nullVerification = savedSuppression
 		info.RepStackLen = savedRepLen
-		info.MoveStack, info.StaticEvalStack = savedMoves, savedEvals
+		info.MoveStack, info.StaticEvalStack, info.alternateEvalStack = savedMoves, savedEvals, savedAlternate
 		info.history.SetLastMovePlayed(savedLast)
 	}()
 	info.nullVerification = true
-	info.RepStackLen--
+	info.RepStackLen = parentRepLen
 	info.NullVerifySearches++
 	score := info.searchNull(pos, verificationDepth, ply, beta-1, beta, false, false, cutNode)
 	if info.Stopped {
-		return false
+		return stoppedSearchScore, false
 	}
 	if score >= beta {
 		info.NullVerifyCutoffs++
-		return true
+		return min(score, nullScore), true
 	}
 	info.NullVerifyFailLows++
-	return false
+	return score, false
 }

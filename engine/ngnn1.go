@@ -18,8 +18,8 @@ const (
 	ngnn1ScoreLimit = 24999
 )
 
-// NGNN1Network owns validated, immutable NGNN1, NGNN2, NGNN3, NGNN5 or NGNN6 weights. Workers share this
-// object; their accumulators never live here. All arithmetic remains exact
+// NGNN1Network owns validated, immutable NGNN1/2/3/5/6/7 and NGP1 weights. Workers
+// share this object and keep their own accumulators. All arithmetic remains exact
 // even for the full int16 weight range permitted by the file format.
 type NGNN1Network struct {
 	hidden        int
@@ -33,19 +33,42 @@ type NGNN1Network struct {
 	output        []int16
 	outputBias    int32 // first bucket, also the sole NGNN1 output bias
 	otherBiases   []int32
-	compactInput  bool          // loader-proved int16 accumulator bounds and small output
+	compactInput  bool          // loader-proved int16 bounds and a compatible head
 	residual      *NGNN6Network // immutable version 6 head
-	smallOutput   bool          // immutable loader-derived bound: every output weight is within [-128, 128]
+	head7         []ngnn7Head   // immutable version 7 heads, one per output bucket
+	paired        *pairedHead
+	specOutput    *ngnSpecOutput
+	smallOutput   bool // immutable loader-derived bound: every output weight is within [-128, 128]
 }
 
 func (n *NGNN1Network) valid() bool {
 	return n != nil && n.hidden > 0 && n.hidden <= ngnn1MaxHidden && n.hidden%16 == 0 &&
-		(n.bucketCount() == 1 || n.buckets == 2 || n.buckets == 4 || n.buckets == 8) &&
+		(n.bucketCount() == 1 || n.buckets == 2 || n.buckets == 4 || n.buckets == 8 ||
+			(n.specOutput != nil && n.buckets >= 1 && n.buckets <= 8)) &&
 		(n.version != 6 || ((n.hidden == 32 || n.hidden == 768) && n.kingBuckets == 8 && n.buckets == 8 &&
 			n.residual != nil && n.residual.linear != nil && n.residual.linear.hidden == n.hidden &&
 			len(n.residual.hiddenWeight) == ngnn6Units*2*n.hidden)) &&
 		n.validKingLayout() && len(n.weights) == n.featureCount()*n.hidden && len(n.bias) == n.hidden &&
-		len(n.output) == n.bucketCount()*2*n.hidden && len(n.otherBiases) == n.bucketCount()-1
+		n.validOutputLayout()
+}
+
+func (n *NGNN1Network) validOutputLayout() bool {
+	if n.paired != nil {
+		// The NGP1 loader checks all layer sizes and bounds before publication.
+		return n.buckets == pairedBuckets
+	}
+	if n.version == 7 {
+		if len(n.head7) != n.bucketCount() {
+			return false
+		}
+		for i := range n.head7 {
+			if len(n.head7[i].l1) != ngnn7L1*2*n.hidden {
+				return false
+			}
+		}
+		return true
+	}
+	return len(n.output) == n.bucketCount()*2*n.hidden && len(n.otherBiases) == n.bucketCount()-1
 }
 
 func (n *NGNN1Network) bucketCount() int {
@@ -55,7 +78,7 @@ func (n *NGNN1Network) bucketCount() int {
 	return n.buckets
 }
 
-// LoadNGNN1 accepts NGNN1/2/3/5/6, preserving the original API. No partial network is
+// LoadNGNN1 accepts NGNN1/2/3/5/6/7, preserving the original API. No partial network is
 // returned after an I/O, header, length, or checksum error.
 func LoadNGNN1(path string) (*NGNN1Network, error) {
 	f, err := os.Open(path)
@@ -76,6 +99,8 @@ func ReadNGNN1(r io.Reader) (*NGNN1Network, error) {
 	version, nb, kb, constants := int(binary.LittleEndian.Uint32(header[4:8])), 1, 1, 12
 	var kingMap [64]uint8
 	switch {
+	case string(header[:4]) == "NGN7":
+		return readNGNN7(r, header)
 	case string(header[:4]) == "NGN6" && version == 6:
 		residual, err := ReadNGNN6(io.MultiReader(bytes.NewReader(header), r))
 		if err != nil {
@@ -235,11 +260,20 @@ func (n *NGNN1Network) evaluateBucket(acc []int32, turn Color, bucket int) int {
 	if turn == Black {
 		us, them = them, us
 	}
+	if n.paired != nil {
+		return n.paired.evaluate(us, them, bucket)
+	}
+	if n.head7 != nil {
+		return n.head7[bucket].evaluateWide(us, them)
+	}
 	start := bucket * 2 * n.hidden
 	output := n.output[start : start+2*n.hidden]
 	bias := n.outputBias
 	if bucket > 0 {
 		bias = n.otherBiases[bucket-1]
+	}
+	if n.specOutput != nil {
+		return n.specOutput.evaluate(us, them, output, bias)
 	}
 	// At H=2048 even extreme output weights give |sum| < 2^44.
 	var sum int64

@@ -1,5 +1,7 @@
 package engine
 
+import "math"
+
 // Correction-history tables are keyed by side to move and a hashed board feature.
 const (
 	corrHistSize  = 16384 // 2^14 slots per side
@@ -13,6 +15,8 @@ const (
 // prevents ordering, correction, killer, counter, and predecessor state from crossing
 // engine instances.
 type workerHistory struct {
+	// v2 is the search v2 state (histories, corrections, stack), allocated on first v2 search.
+	v2 *v2State
 	// Main quiet history indexed by [piece][to].
 	historyTable [13][64]int
 	// Near-root quiet cutoff history, indexed by [ply][from][to].
@@ -62,7 +66,7 @@ func (h *workerHistory) correctedStandPat(pos *Position, evaluator *workerEvalua
 
 func (h *workerHistory) correctedStandPatPrevious(pos *Position, evaluator *workerEvaluator, previous Move) int {
 	stm := pos.Turn()
-	return h.moreCorrection(pos, previous) + evaluator.SearchSTM(pos) +
+	return h.moreCorrection(pos, previous) + evaluator.searchStaticEval(pos) +
 		h.correctionValue(stm, pawnCorrectionIndex(pos.Board.pieces[WhitePawn], pos.Board.pieces[BlackPawn])) +
 		h.nonPawnCorrectionValue(stm, nonPawnCorrectionIndex(pos.Board.WhiteOccupancy()&^pos.Board.pieces[WhitePawn], pos.Board.BlackOccupancy()&^pos.Board.pieces[BlackPawn])) +
 		h.minorCorrectionValue(stm, minorCorrectionIndex(pos.Board.pieces[WhiteKnight]|pos.Board.pieces[WhiteBishop], pos.Board.pieces[BlackKnight]|pos.Board.pieces[BlackBishop]))
@@ -86,20 +90,16 @@ func (h *workerHistory) updatePawnCorrection(stm Color, idx, diff, depth int) {
 	*e += bonus - (*e)*mag/corrHistLimit
 }
 
-// maybeUpdatePawnCorrection applies the correction update at a completed node when the
-// search result is a consistent directional signal: worse than static eval (a true upper
-// bound) or better with a real best move. Capture-driven results are skipped as noisy.
+// correctionUpdateEligible is the legacy directional check shared by the tables.
+func correctionUpdateEligible(staticEval, bestScore, beta int, bestMove Move, inCheck bool) bool {
+	return !inCheck && (bestMove == EmptyMove || !bestMove.IsCapture()) &&
+		((bestScore < staticEval && bestScore < beta) || (bestScore > staticEval && bestMove != EmptyMove))
+}
+
 func (h *workerHistory) maybeUpdatePawnCorrection(stm Color, idx, staticEval, bestScore, beta, depth int, bestMove Move, inCheck bool) {
-	if inCheck {
-		return
+	if correctionUpdateEligible(staticEval, bestScore, beta, bestMove, inCheck) {
+		h.updatePawnCorrection(stm, idx, bestScore-staticEval, depth)
 	}
-	if bestMove != EmptyMove && bestMove.IsCapture() {
-		return
-	}
-	if !((bestScore < staticEval && bestScore < beta) || (bestScore > staticEval && bestMove != EmptyMove)) {
-		return
-	}
-	h.updatePawnCorrection(stm, idx, bestScore-staticEval, depth)
 }
 
 // Non-pawn correction history: identical mechanism to pawnCorrectionHistory but keyed on
@@ -139,16 +139,9 @@ func (h *workerHistory) updateNonPawnCorrection(stm Color, idx, diff, depth int)
 }
 
 func (h *workerHistory) maybeUpdateNonPawnCorrection(stm Color, idx, staticEval, bestScore, beta, depth int, bestMove Move, inCheck bool) {
-	if inCheck {
-		return
+	if correctionUpdateEligible(staticEval, bestScore, beta, bestMove, inCheck) {
+		h.updateNonPawnCorrection(stm, idx, bestScore-staticEval, depth)
 	}
-	if bestMove != EmptyMove && bestMove.IsCapture() {
-		return
-	}
-	if !((bestScore < staticEval && bestScore < beta) || (bestScore > staticEval && bestMove != EmptyMove)) {
-		return
-	}
-	h.updateNonPawnCorrection(stm, idx, bestScore-staticEval, depth)
 }
 
 // Minor-piece correction history: same mechanism, keyed on each side's MINOR-piece
@@ -187,16 +180,9 @@ func (h *workerHistory) updateMinorCorrection(stm Color, idx, diff, depth int) {
 }
 
 func (h *workerHistory) maybeUpdateMinorCorrection(stm Color, idx, staticEval, bestScore, beta, depth int, bestMove Move, inCheck bool) {
-	if inCheck {
-		return
+	if correctionUpdateEligible(staticEval, bestScore, beta, bestMove, inCheck) {
+		h.updateMinorCorrection(stm, idx, bestScore-staticEval, depth)
 	}
-	if bestMove != EmptyMove && bestMove.IsCapture() {
-		return
-	}
-	if !((bestScore < staticEval && bestScore < beta) || (bestScore > staticEval && bestMove != EmptyMove)) {
-		return
-	}
-	h.updateMinorCorrection(stm, idx, bestScore-staticEval, depth)
 }
 
 // Major placement and the preceding move provide independent correction contexts.
@@ -233,14 +219,42 @@ func updateMoreEntry(e *int, diff, depth int) {
 }
 
 func (h *workerHistory) maybeUpdateMore(pos *Position, previous Move, staticEval, bestScore, beta, depth int, bestMove Move, inCheck bool) {
-	if T1104CorrMore == 0 || inCheck || (bestMove != EmptyMove && bestMove.IsCapture()) || !((bestScore < staticEval && bestScore < beta) || (bestScore > staticEval && bestMove != EmptyMove)) {
+	if correctionUpdateEligible(staticEval, bestScore, beta, bestMove, inCheck) {
+		h.updateMore(pos, previous, bestScore-staticEval, depth)
+	}
+}
+
+func (h *workerHistory) updateMore(pos *Position, previous Move, diff, depth int) {
+	if T1104CorrMore == 0 {
 		return
 	}
 	stm := pos.Turn()
-	updateMoreEntry(&h.majorCorrectionHistory[stm][majorCorrectionIndex(pos)], bestScore-staticEval, depth)
+	updateMoreEntry(&h.majorCorrectionHistory[stm][majorCorrectionIndex(pos)], diff, depth)
 	if previous != EmptyMove {
-		updateMoreEntry(&h.continuationCorrectionHistory[stm][previous.MovingPiece()][previous.Destination()], bestScore-staticEval, depth)
+		updateMoreEntry(&h.continuationCorrectionHistory[stm][previous.MovingPiece()][previous.Destination()], diff, depth)
 	}
+}
+
+// updateCorrections applies the node's bound to all correction histories.
+func (info *SearchInfo) updateCorrections(pos *Position, previous Move, pawnIdx, nonPawnIdx, minorIdx, staticEval, bestScore, beta, depth int, bestMove Move, inCheck bool, bound NodeType) {
+	if !correctionUpdateEligible(staticEval, bestScore, beta, bestMove, inCheck) {
+		return
+	}
+	diff := bestScore - staticEval
+	if CorrBoundGuard != 0 && (abs(bestScore) >= MATE_IN_MAX || bestMove.PromoType() != NoType || (bound == UpperBound && diff > 0)) {
+		info.CorrectionSuppressed++
+		return
+	}
+	direction := 0
+	if diff > 0 {
+		direction = 1
+	}
+	info.CorrectionUpdates[bound][direction]++
+	stm := pos.Turn()
+	info.history.updatePawnCorrection(stm, pawnIdx, diff, depth)
+	info.history.updateNonPawnCorrection(stm, nonPawnIdx, diff, depth)
+	info.history.updateMinorCorrection(stm, minorIdx, diff, depth)
+	info.history.updateMore(pos, previous, diff, depth)
 }
 
 // Killer moves table for move ordering heuristic.
@@ -385,6 +399,9 @@ func (h *workerHistory) PenalizeCaptureHistory(move Move, depth int) {
 
 // ClearHistoryTable resets both history tables (used between games)
 func (h *workerHistory) ClearHistoryTable() {
+	if h.v2 != nil {
+		h.v2.clear()
+	}
 	clear(h.lowPlyHistory[:])
 	clear(h.pawnQuietHistory[:])
 	for i := range h.historyTable {
@@ -570,46 +587,88 @@ func (h *workerHistory) captureOrderScore(pos *Position, move Move) int {
 // -24576; losing captures near -41000), so no real score can land in it.
 const unscoredCaptureBase = -(1 << 30)
 
-// materializeCaptureScores fills in the capture scores that
-// scoreMovesIntoBuffer(lazySEE=true) deferred, running the SEE swap now and
-// recombining it with the scoring-time history term parked in the sentinel band.
-// It MUST run before the first selectNextMove comparison so selection never sees
-// a sentinel — with that invariant the emitted order is identical to eager scoring.
-func materializeCaptureScores(out []Move, scores []int, n int, pos *Position) {
-	for i := 0; i < n; i++ {
-		if s := scores[i]; s >= unscoredCaptureBase-(1<<16) && s <= unscoredCaptureBase+(1<<16) {
-			chScore := s - unscoredCaptureBase
-			scores[i] = captureOrderScoreParts(staticExchangeEvaluation(pos, out[i]), chScore)
+// The low byte breaks score ties in favor of the earlier slot. The active
+// list has at most 256 moves and real ordering scores fit in a signed 24-bit
+// integer, including the largest possible history and SEE contributions.
+const (
+	moveOrderIndexBits = 8
+	moveOrderIndexMask = (1 << moveOrderIndexBits) - 1
+)
+
+// materializeCaptureScores finalizes lazy SEE and packs real scores with
+// their indices. It returns the winner, so first selection needs no scan.
+// The caller has already swapped any selected TT move out of this tail.
+func materializeCaptureScores(out []Move, scores []int, i int, pos *Position) int {
+	best := math.MinInt
+	for offset, score := range scores[i:] {
+		j := i + offset
+		if score >= unscoredCaptureBase-(1<<16) && score <= unscoredCaptureBase+(1<<16) {
+			score = captureOrderScoreParts(staticExchangeEvaluation(pos, out[j]), score-unscoredCaptureBase)
 		}
+		key := score<<moveOrderIndexBits | (moveOrderIndexMask - j)
+		scores[j] = key
+		best = max(best, key)
+	}
+	return best
+}
+
+// selectNextMoveKey scans independent lanes to shorten the dependency chain of
+// the maximum reduction. Each key already carries its tie-breaking index.
+//
+//go:noinline
+func selectNextMoveKey(scores []int) int {
+	a, b, c, d := scores[0], math.MinInt, math.MinInt, math.MinInt
+	scores = scores[1:]
+	for len(scores) >= 4 {
+		a = max(a, scores[0])
+		b = max(b, scores[1])
+		c = max(c, scores[2])
+		d = max(d, scores[3])
+		scores = scores[4:]
+	}
+	best := max(max(a, b), max(c, d))
+	for _, key := range scores {
+		best = max(best, key)
+	}
+	return best
+}
+
+func selectNextMoveByKey(out []Move, scores []int, i, best int) {
+	j := moveOrderIndexMask - (best & moveOrderIndexMask)
+	if j != i {
+		// Preserve the new slot's tie-break when the old front moves to j.
+		// Slot i leaves the active tail and its score is no longer read.
+		scores[j] = scores[i]&^moveOrderIndexMask | (best & moveOrderIndexMask)
+		out[i], out[j] = out[j], out[i]
 	}
 }
+
+// Missing contexts contribute zero through the same lookup as populated rows.
+var zeroQuietHistory [13][64]int
+var zeroPawnQuietHistory [13][64]int16
 
 // scoreMovesIntoBuffer writes each move and its ordering score into the parallel out/scores
 // buffers WITHOUT sorting. The search drives the sort incrementally via selectNextMove so the
 // O(n^2) selection tail past a beta cutoff is never paid. Returns the number of moves written
 // and the index of the TT move within out[] (or -1 if absent), so the caller can hoist it to
 // the front in O(1) rather than rescanning for it in selectNextMove(oi=0).
+//
+//go:noinline
 func (h *workerHistory) scoreMovesIntoBuffer(moves []Move, ply int, previousMove Move, prev2 Move, ttMove Move, ttHit bool, out []Move, scores []int, pos *Position, lazySEE bool, distant ...Move) (int, int) {
 	n := len(moves)
 	if n == 0 || len(out) < n || len(scores) < n {
 		return 0, -1
 	}
 
-	// Hoist the continuation-history sub-table for previousMove out of the per-move
-	// loop (previousMove is constant for the whole list), so each quiet move pays one
-	// 2-D index instead of the full 4-D continuationHistory index. Bit-identical to
-	// the GetHistoryScore path below. Same hoist for the follow-up table on prev2.
-	usePrev := previousMove != EmptyMove
-	var contHist *[13][64]int
-	if usePrev {
+	// Resolve the position and previous-move indices once for the whole list.
+	contHist, fuHist := &zeroQuietHistory, &zeroQuietHistory
+	if previousMove != EmptyMove {
 		contHist = &h.continuationHistory[previousMove.MovingPiece()][previousMove.Destination()]
 	}
-	usePrev2 := prev2 != EmptyMove
-	var fuHist *[13][64]int
-	if usePrev2 {
+	if prev2 != EmptyMove {
 		fuHist = &h.followupHistory[prev2.MovingPiece()][prev2.Destination()]
 	}
-	var pawnHist *[13][64]int16
+	pawnHist := &zeroPawnQuietHistory
 	if pos != nil {
 		pawnHist = &h.pawnQuietHistory[pawnQuietIndex(pos)]
 	}
@@ -627,86 +686,76 @@ func (h *workerHistory) scoreMovesIntoBuffer(moves []Move, ply int, previousMove
 		killer1 = h.killerMoves[ply][1]
 	}
 
-	// Single pass: score all moves. Record where the TT move lands so the caller can hoist
-	// it to the front in O(1) — it always carries the unique top score (100000).
+	// The search orders the generated moves in place. Root callers use a
+	// separate output buffer.
+	out, scores = out[:n], scores[:n]
+	if &out[0] != &moves[0] {
+		copy(out, moves)
+	}
+	const tagOrPromotionMask Move = (1 << 7) - 1 // Packed tag and promotion fields.
 	ttIndex := -1
-	for i, move := range moves {
-		score := 0
-
-		// TT move gets highest priority
-		if ttHit && move == ttMove {
+	for i, move := range out {
+		var score int
+		switch {
+		case move == ttMove && ttHit:
 			score = 100000
 			ttIndex = i
-		} else {
-			// Calculate score based on move type and SEE
-			if move.IsCapture() || move.IsEnPassant() {
-				if lazySEE {
-					// Defer the SEE swap loop: the caller materializes the real
-					// capture scores (materializeCaptureScores) immediately before
-					// its FIRST selection compare, so nodes that cut on the hoisted
-					// TT move never pay any ordering SEE at all. The history
-					// tie-breaker is read NOW (the table mutates as earlier moves'
-					// subtrees are searched; a deferred read would not be
-					// node-identical) and parked in the sentinel band.
-					score = unscoredCaptureBase + h.captureHistoryScore(move)/8
-				} else {
-					score = h.captureOrderScore(pos, move)
-				}
-			} else if move.PromoType() != NoType {
-				promoWeight := int(GetPiece(move.PromoType(), move.MovingPiece().Color()).Weight())
-				if move.PromoType() == Queen {
-					// Non-capture queen promotion: gains ~800cp; rank above winning
-					// captures (which max around 82000) so we explore it before any
-					// capture or quiet alternative.
-					score = 90000 + promoWeight
-				} else {
-					// Under-promotions are rare and usually inferior; keep them
-					// in the original priority band, ordered by promoted piece value.
-					score = 70000 + promoWeight
-				}
-			} else if move.IsCastle() {
-				// Castling: moderate priority
-				score = 50000
-			} else {
-				// Quiet moves: use heuristics
-				score = 0
-
-				// Counter moves get highest priority among quiet moves
-				if move == counterMove && counterMove != EmptyMove {
-					score += 30000
-				}
-
-				// Killer moves get high priority
-				if move == killer0 || move == killer1 {
-					score += 25000
-				}
-
-				// History heuristic for remaining quiet moves; continuation
-				// history adds context-aware ordering when previousMove != EmptyMove.
-				// Inlined GetHistoryScore using the hoisted contHist: this branch only
-				// runs for quiet moves, so that function's capture/promo guard (which
-				// would return 0) is always false here — identical result.
-				piece := move.MovingPiece()
-				to := move.Destination()
-				hs := h.historyTable[piece][to] + h.distantHistoryScore(piece, to, distant)
-				if usePrev {
-					hs += contHist[piece][to]
-				}
-				if usePrev2 {
-					hs += fuHist[piece][to]
-				}
-				if pawnHist != nil {
-					hs += int(pawnHist[piece][to]) / 2
-				}
-				if T1104LowPly != 0 && ply >= 0 && ply < lowPlyCount {
-					hs += h.lowPlyHistory[ply][move.Source()][to]
-				}
-				score += hs
+		case move&tagOrPromotionMask == 0 || (CastleOrder != 0 && move.IsCastle()):
+			if move == counterMove && counterMove != EmptyMove {
+				score += 30000
 			}
+			if move == killer0 || move == killer1 {
+				score += 25000
+			}
+
+			piece, to := move.MovingPiece(), move.Destination()
+			score += h.historyTable[piece][to] + contHist[piece][to] + fuHist[piece][to] + int(pawnHist[piece][to])/2
+		case move.Tag()&(Capture|EnPassant) != 0:
+			if lazySEE {
+				// Store the scoring-time history before any subtree can update it.
+				score = unscoredCaptureBase + h.captureHistoryScore(move)/8
+			} else {
+				score = h.captureOrderScore(pos, move)
+			}
+		case move.PromoType() != NoType:
+			promotion := move.PromoType()
+			weight := int(GetPiece(promotion, move.MovingPiece().Color()).Weight())
+			if promotion == Queen {
+				score = 90000 + weight
+			} else {
+				score = 70000 + weight
+			}
+		default:
+			// The remaining tags are castling flags.
+			score = 50000
 		}
 
 		scores[i] = score
-		out[i] = move
+	}
+
+	if T1104LowPly != 0 && ply >= 0 && ply < lowPlyCount {
+		history := &h.lowPlyHistory[ply]
+		for i, move := range out {
+			if move&tagOrPromotionMask == 0 && !(move == ttMove && ttHit) {
+				scores[i] += history[move.Source()][move.Destination()]
+			}
+		}
+	}
+
+	// Distant history is optional. Each active context resolves its row once
+	// and adds half its value to the quiet scores already in the buffer.
+	if T1104ContPlies != 0 {
+		for _, previous := range distant {
+			if previous == EmptyMove {
+				continue
+			}
+			history := &h.followupHistory[previous.MovingPiece()][previous.Destination()]
+			for i, move := range out {
+				if (move&tagOrPromotionMask == 0 || (CastleOrder != 0 && move.IsCastle())) && !(move == ttMove && ttHit) {
+					scores[i] += history[move.MovingPiece()][move.Destination()] / 2
+				}
+			}
+		}
 	}
 
 	return n, ttIndex
@@ -715,21 +764,19 @@ func (h *workerHistory) scoreMovesIntoBuffer(moves []Move, ply int, previousMove
 // selectNextMove performs one selection-sort step: it scans out[i:n] for the highest score
 // and swaps that entry (and its score) into position i. Calling it for i = 0,1,2,... yields
 // moves in the exact order a full selection sort produces, so the search can stop as soon as
-// a beta cutoff fires instead of sorting the whole list. Strict > keeps ties at their earlier
-// index, matching the full-sort order — so the incremental path is node-identical.
+// a beta cutoff fires instead of sorting the whole list. The first occurrence of the
+// maximum wins ties, preserving the order of incremental selection.
 func selectNextMove(out []Move, scores []int, n, i int) {
 	maxScore := scores[i]
-	for j := i + 1; j < n; j++ {
-		maxScore = max(maxScore, scores[j])
+	for _, score := range scores[i+1 : n] {
+		maxScore = max(maxScore, score)
 	}
-	// Keep the first maximum, including ties at i. Separating the value scan
-	// from the index lookup lets amd64 select the maximum without a branch.
 	maxIdx := i
 	for scores[maxIdx] != maxScore {
 		maxIdx++
 	}
 	if maxIdx != i {
-		scores[i], scores[maxIdx] = scores[maxIdx], scores[i]
+		scores[i], scores[maxIdx] = maxScore, scores[i]
 		out[i], out[maxIdx] = out[maxIdx], out[i]
 	}
 }

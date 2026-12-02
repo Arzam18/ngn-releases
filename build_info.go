@@ -45,11 +45,15 @@ func makeBuildInfo(metadata *debug.BuildInfo, model []byte, profile string) buil
 	return info
 }
 
-func currentBuildInfo() buildInfo {
+func currentBuildInfo() (buildInfo, error) {
 	metadata, _ := debug.ReadBuildInfo()
-	evaluator := "ngnn3"
-	if releaseProfile == "hce" {
-		evaluator = engine.EvaluatorBackendHCEName
+	evaluator := engine.EvaluatorBackendHCEName
+	if releaseProfile == "nnue" {
+		var err error
+		evaluator, err = engine.DefaultNetBackend()
+		if err != nil {
+			return buildInfo{}, err
+		}
 	}
-	return makeBuildInfo(metadata, engine.DefaultNetBytes(), evaluator)
+	return makeBuildInfo(metadata, engine.DefaultNetBytes(), evaluator), nil
 }

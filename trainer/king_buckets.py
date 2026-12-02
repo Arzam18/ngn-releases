@@ -24,7 +24,10 @@ def validate_map(mapping) -> tuple[int, ...]:
 
 
 def load_map(name: str = "default") -> tuple[int, ...]:
-    return DEFAULT_MAP if name == "default" else validate_map(json.loads(Path(name).read_text()))
+    if name == "default":
+        return DEFAULT_MAP
+    path = Path(__file__).with_name("kb_maps") / "recipe-v2.json" if name == "recipe-v2" else Path(name)
+    return validate_map(json.loads(path.read_text()))
 
 
 def feature_indices(position, perspective: int, mapping) -> np.ndarray:

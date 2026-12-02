@@ -1,0 +1,15 @@
+FutilityMargin=98
+ReverseFutilityMargin=57
+DeltaMargin=301
+SingularMargin=76
+AspInit=21
+AspMult=175
+LMRBase=1
+LMRDivisor=246
+HistoryLMRDivisor=2750
+SEECaptureThreshold=106
+SEEQuietSlope=71
+HistoryPruneThreshold=1030
+W2MaterialScale=1
+W2MaterialBase=8060
+W2MaterialDivisor=16120

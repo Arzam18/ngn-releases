@@ -31,6 +31,7 @@ class ArchiveIndexTests(unittest.TestCase):
                 source = SparseSource([start + int(i) for i in offsets])
                 archive = object.__new__(Archive)
                 archive.maps = [source]
+                archive.q_scores = [False]
                 archive.blocks = [(0, start, start + 4)]
                 archive.heldout = [offsets]
                 archive._holdout_cache = [None]

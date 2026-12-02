@@ -249,16 +249,10 @@ func (tm *TimeManager) SetTimeControlAt(params SearchParams, isWhite bool, start
 		return
 	}
 
-	// Non-tournament modes (TimePerMove/FixedDepth/Infinite): cap and account for
-	// overhead. (Tournament returned above with its own remaining-relative caps.)
+	// Non-tournament modes (TimePerMove/FixedDepth/Infinite): account for overhead.
+	// (Tournament returned above with its own remaining-relative caps.) There is no
+	// global cap: "go movetime N" searches N ms (less overhead), not at most 30 s.
 	tm.allocatedTime = tm.ensureSafeTimeAllocation()
-
-	// Global maximum time limit for any move
-	// Keep a 30 second maximum for expediency
-	maxTime := time.Second * 30
-	if tm.allocatedTime > maxTime {
-		tm.allocatedTime = maxTime
-	}
 }
 
 func (tm *TimeManager) setSearchTerminationObserver(observer *searchTerminationObserver) {
@@ -337,11 +331,46 @@ func (tm *TimeManager) computeTournamentLimits() {
 
 	tm.softTime = time.Duration(soft)
 	tm.hardTime = time.Duration(hard)
+	if floor := tm.minSearchTime(); tm.hardTime < floor {
+		tm.hardTime = floor
+		if tm.softTime < floor {
+			tm.softTime = floor
+		}
+	}
 	tm.allocatedTime = tm.softTime // the normal per-move target (hard is the rare ceiling)
+}
+
+// tmSoftMidSearch (UCI TMSoftMidSearch) applies the soft-budget projection inside a running iteration too (1, the
+// 0.4.0 behavior, which can abandon a started iteration) or only when admitting the next one (0: a started
+// iteration runs on to the hard limit). Under A/B for 0.5.0 (12/1).
+var tmSoftMidSearch = 1
+
+func init() {
+	TunableSearchParams = append(TunableSearchParams, TunableParam{"TMSoftMidSearch", &tmSoftMidSearch, 1, 0, 1})
+}
+
+// minSearchTime is the least a clocked move searches, even when the bank is already inside the emergency and overhead
+// reserves: a few milliseconds reach depth 5-8, while stopping at once leaves the UCI layer's first-legal-move
+// fallback. It never exceeds a quarter of the bank.
+func (tm *TimeManager) minSearchTime() time.Duration {
+	return min(5*time.Millisecond, tm.baseTime/4)
+}
+
+// tmMovesLeft (UCI TMMovesLeft) picks the moves-left estimate used when the GUI sends no movestogo. 0 is the 0.4.0
+// estimate: phase targets of 30, 25 and 20 moves minus the moves played, floored at 10, so from about move 15 every move
+// may plan a tenth of the bank, which drains a sudden-death clock early. 1 plans over a horizon that shrinks from 40
+// moves to 25 by move 30 and stays there. Under A/B for 0.5.0 (12/1).
+var tmMovesLeft = 0
+
+func init() {
+	TunableSearchParams = append(TunableSearchParams, TunableParam{"TMMovesLeft", &tmMovesLeft, 0, 0, 1})
 }
 
 // estimateMovesRemaining estimates how many moves are left in the game
 func (tm *TimeManager) estimateMovesRemaining() int {
+	if tmMovesLeft == 1 {
+		return max(25, 40-tm.movesPlayed/2)
+	}
 	// Be much more optimistic about remaining moves to allow more thinking time
 	remaining := 40 - tm.movesPlayed // Assume shorter games for better time usage
 	switch tm.gamePhase {
@@ -532,8 +561,11 @@ func (tm *TimeManager) shouldStopSearchAt(depth int, site timeCheckSite) bool {
 	// per-node RMW bought for nothing (single-threaded search).
 	tm.checkCounter++
 
-	// Only do expensive time checking every 1024 calls (or immediately if we should stop)
-	if tm.shouldStop || tm.checkCounter%1024 == 0 {
+	return tm.checkSearchTime(depth, site, tm.checkCounter%1024 == 0)
+}
+
+func (tm *TimeManager) checkSearchTime(depth int, site timeCheckSite, due bool) bool {
+	if tm.shouldStop || due {
 		now := tm.nowTime()
 		elapsed := now.Sub(tm.startTime)
 		tm.lastTimeCheck = now
@@ -551,6 +583,9 @@ func (tm *TimeManager) shouldStopSearchAt(depth int, site timeCheckSite) bool {
 			}
 		case Tournament:
 			reason := tm.tournamentStopReason(depth, elapsed)
+			if reason == searchTerminationSoftAbort && site == timeCheckActiveSearch && tmSoftMidSearch == 0 {
+				reason = searchTerminationNone // a started iteration runs on to the hard limit
+			}
 			tm.shouldStop = reason != searchTerminationNone
 			if reason == searchTerminationSoftAbort && site == timeCheckIterationAdmission {
 				reason = searchTerminationSoftAdmission
@@ -579,8 +614,8 @@ func (tm *TimeManager) tournamentStopReason(depth int, elapsed time.Duration) se
 	if elapsed >= tm.hardTime {
 		return searchTerminationHardDeadline
 	}
-	// Emergency: down to the reserve, stop regardless of the budget arithmetic.
-	if tm.baseTime-elapsed <= tm.emergencyTime {
+	// Emergency: down to the reserve, stop regardless of the budget arithmetic, once the minimum search is spent.
+	if tm.baseTime-elapsed <= tm.emergencyTime && elapsed >= tm.minSearchTime() {
 		return searchTerminationEmergencyReserve
 	}
 	// Always finish at least one iteration so the move is real (never a depth-0
@@ -749,7 +784,7 @@ func (tm *TimeManager) SetupDeadlineExceeded() bool {
 			tm.observeTermination(searchTerminationHardDeadline, 0, elapsed)
 			return true
 		}
-		if tm.baseTime-elapsed <= tm.emergencyTime {
+		if tm.baseTime-elapsed <= tm.emergencyTime && elapsed >= tm.minSearchTime() {
 			tm.observeTermination(searchTerminationEmergencyReserve, 0, elapsed)
 			return true
 		}

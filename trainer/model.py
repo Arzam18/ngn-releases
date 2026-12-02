@@ -158,8 +158,12 @@ class NGNN(nn.Module):
 
 
 def blended_loss(evaluation: torch.Tensor, score: torch.Tensor, result: torch.Tensor,
-                 lam: float = 0.75, k: float = 400) -> torch.Tensor:
-    target = lam * torch.sigmoid(score / k) + (1 - lam) * result
+                 lam: float = 0.75, k: float = 400,
+                 q_scores: torch.Tensor | None = None) -> torch.Tensor:
+    teacher = torch.sigmoid(score / k)
+    if q_scores is not None:
+        teacher = torch.where(q_scores, (score / 32000 + 1) * 0.5, teacher)
+    target = lam * teacher + (1 - lam) * result
     return (torch.sigmoid(evaluation / k) - target).square().mean()
 
 

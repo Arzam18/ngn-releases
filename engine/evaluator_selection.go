@@ -73,7 +73,7 @@ func (e *SearchEngine) SelectHCEEvaluator() error {
 	return nil
 }
 
-// SelectNGNN1Evaluator selects validated NGNN1/2/3/5/6 weights while no search is active.
+// SelectNGNN1Evaluator selects validated owned NNUE weights while no search is active.
 // The network's pointer is part of model identity, so reloading invalidates TT
 // and every worker's evaluation-dependent history even if the path is unchanged.
 func (e *SearchEngine) SelectNGNN1Evaluator(network *NGNN1Network) error {
@@ -90,14 +90,35 @@ func (e *SearchEngine) SelectNGNN1Evaluator(network *NGNN1Network) error {
 	return nil
 }
 
+func (e *SearchEngine) selectSF17Evaluator(network *sf17Network, scale float64, post bool) error {
+	if !sf17Available || network == nil {
+		return fmt.Errorf("SF17: invalid network")
+	}
+	e.sessionMu.Lock()
+	defer e.sessionMu.Unlock()
+	e.evaluatorModel = evaluatorModel{identity: evaluatorModelIdentity{
+		backend: evaluatorBackendSF17, adapterRevision: evaluatorAdapterRevision,
+		sf17: network, sf17Scale: scale, sf17Post: post,
+	}}
+	return nil
+}
+
 const EvaluatorBackendHCEName = "hce"
 const EvaluatorBackendNGNN1Name = "ngnn1"
 const EvaluatorBackendNGNN2Name = "ngnn2"
 const EvaluatorBackendNGNN3Name = "ngnn3"
 const EvaluatorBackendNGNN5Name = "ngnn5"
 const EvaluatorBackendNGNN6Name = "ngnn6"
+const EvaluatorBackendNGNN7Name = "ngnn7"
+const EvaluatorBackendPairedName = "ngn-paired-v1"
 
 func (n *NGNN1Network) backendName() string {
+	if n.paired != nil {
+		return EvaluatorBackendPairedName
+	}
+	if n.version == 7 {
+		return EvaluatorBackendNGNN7Name
+	}
 	if n.version == 5 {
 		return EvaluatorBackendNGNN5Name
 	}
@@ -127,6 +148,9 @@ func evaluatorBackendName(backend evaluatorBackend) string {
 	if backend == evaluatorBackendNGNN1 {
 		return EvaluatorBackendNGNN1Name
 	}
+	if backend == evaluatorBackendSF17 {
+		return "sf17-big"
+	}
 	return fmt.Sprintf("unknown-%d", backend)
 }
 
@@ -154,5 +178,9 @@ func (e *SearchEngine) EvaluateSelected(pos *Position) (score int, backend strin
 	if err != nil {
 		return 0, "", err
 	}
-	return worker.SearchSTM(pos), worker.Identity().backendName(), nil
+	backend = worker.Identity().backendName()
+	if backend == EvaluatorBackendPairedName {
+		return worker.nnue.evaluatePosition(0, pos, worker.nnue.network), backend, nil
+	}
+	return worker.SearchSTM(pos), backend, nil
 }

@@ -1,22 +1,36 @@
 NGN source attribution and modification notices
 
-NGN 0.4.0 contents (2026-11-11)
+NGN 0.5.0 contents (2026-12-02)
 The executable contains NGN engine/inference code, the NGN-trained embedded
-NGNN3 H768 network and Go's runtime/standard library (LICENSES/Go-LICENSE.txt).
+NGNN3 H1280 network and Go's runtime/standard library (LICENSES/Go-LICENSE.txt).
 The network has 8 mirrored king-context buckets of 768 piece-square inputs,
-768 hidden units per perspective, SCReLU and 8 material output buckets.
-SHA-256: 2dcb6d936c0275927cb9e881f42e22558e618ad7e6fd998df6c4e5046d42c443.
-Normal builds select this network; UseNNUE=false selects NGN's classical core.
+1280 hidden units per perspective, SCReLU and 8 material output buckets.
+SHA-256: c9983a6a48ca2300c0518d6a2891b0bc24cad85251c4d5f1e36eb0f42ba6cb4d.
+Every build embeds this network and the release parameter profile from
+engine/candidate_assets/. The release binaries were built with
+-tags=ngn_candidate, which in this source only changes the recorded build
+setting. UseNNUE=false selects NGN's classical core.
+The default search is new in 0.5.0; SearchV2=0 selects the previous search.
+Its staged move ordering, history and correction-history tables, late-move
+reductions, null-move pruning, ProbCut and singular extensions are well-known
+techniques from the computer-chess community, written in NGN's own code.
 The public source also supplies trainer/, owned test fixtures and default.pgo.
 The trainer uses Python, NumPy and PyTorch; those libraries are not redistributed
 or linked into the engine. Published king-bucket, mirrored-input, SCReLU and
 accumulator-cache techniques acknowledge the Stockfish/Bullet communities;
 these are design credits, not imported implementation or trained weights.
-T80 positions and third-party search labels are allowed training inputs; the
-ODbL data lineage and alteration method are in LICENSES/TRAINING-DATA.txt and
-docs/TRAINING-METHOD.md. The verified weight chain starts at fresh NGN trainer
-revision 7ef9821, continues through H512 81215229 and seeded H768 widening,
-and ends at the embedded export above. Corpus content pins are documented
+King-bucket table: the network's king-bucket layout,
+trainer/kb_maps/recipe-v2.json, is the kingBucketTable constant from Rodent V
+by Naman Thanki and Pawel Koziol (nnue.go lines 68-77, unchanged through b9c04be,
+https://github.com/nescitus/Rodent-V/tree/4b0e7880da112edd9dcbbe58120c5e1e80a1fb90). Rodent V is licensed
+under the GNU GPL version 3; retained text in LICENSES/Rodent-V-GPL.txt.
+The table is constant data read by NGN's own code; every network weight was
+trained by NGN's trainer.
+T76 and T60/T70 positions and third-party search labels are allowed training
+inputs; the ODbL data lineage and alteration method are in
+LICENSES/TRAINING-DATA.txt and docs/TRAINING-METHOD.md. The network was
+trained by NGN's trainer from a fresh initialization for 60 epochs, and its
+final export is the embedded network above. Corpus content pins are documented
 there; historical corpus build inputs are not shipped. No other engine's
 NNUE network is distributed.
 Zahak-derived board, position, hash and cache implementations were replaced in
@@ -202,7 +216,7 @@ Thanki and Pawel Koziol, under GPLv3. Its SOURCE-LICENSE-GPL-3.0, origin receipt
 and added directory NOTICE apply. It is an independent diagnostic executable,
 not imported by NGN's main dependency closure or used in the evaluation hot path.
 Its source/evidence remains in historical development records with attribution;
-it is not included in the 0.4.0 source archive.
+it is not included in the 0.4.0 or 0.5.0 source archives.
 
 Current-tree modification dated 2026-10-05: external Polyglot book support,
 canonical random constants and dependent tests/fixtures are removed. The

@@ -1,36 +1,58 @@
-# Third-party provenance for NGN 0.4.0
+# Third-party provenance for NGN 0.5.0
 
-The 2026-11-11 release ships NGN engine/inference code, the NGN-trained embedded
-NGNN3 H768 network and Go runtime/standard library. The network has 8 mirrored
-king-context buckets × 768 piece-square inputs, H768 per perspective, SCReLU
+The 2026-12-02 release ships NGN engine/inference code, the NGN-trained embedded
+NGNN3 H1280 network and Go runtime/standard library. The network has 8 mirrored
+king-context buckets × 768 piece-square inputs, H1280 per perspective, SCReLU
 and 8 material output buckets; SHA-256
-`2dcb6d936c0275927cb9e881f42e22558e618ad7e6fd998df6c4e5046d42c443`.
-Normal builds use that network; `UseNNUE=false` selects NGN's classical core.
+`c9983a6a48ca2300c0518d6a2891b0bc24cad85251c4d5f1e36eb0f42ba6cb4d`.
+Every build embeds that network and the release parameter profile from
+`engine/candidate_assets/`; the release binaries were built with
+`-tags=ngn_candidate`, which in this source only changes the recorded build
+setting. `UseNNUE=false` selects NGN's classical core.
 Published king buckets, mirroring, accumulator caches and quantization are
 technique acknowledgements to the Stockfish/Bullet communities, not copied
-implementation or imported weights. Source similarity has generic chess
-primitives and shared interface lineage; this is no claim that every expression
-or algorithm was invented by NGN.
+implementation or imported weights. The exception is the 0.5.0 network's
+king-bucket table, which comes from Rodent V and is credited below. Source
+similarity has generic chess primitives and shared interface lineage; this is
+no claim that every expression or algorithm was invented by NGN.
+
+The default search is new in 0.5.0; the previous search remains in the source
+and is selected with the UCI option `SearchV2=0`. Staged move ordering, history
+and correction-history tables, late-move reductions, null-move pruning, ProbCut
+and singular extensions are well-known techniques from the computer-chess
+community. NGN implements them in its own code; these are technique
+acknowledgements, not copied implementation.
 
 The source includes `trainer/`, small NGN-owned test fixtures and `default.pgo`.
 NumPy and PyTorch are trainer dependencies, not distributed engine components.
 The Go BSD notice and historical component licenses remain under `LICENSES/`.
-The source/model grant is [GPL-3.0-only](../LICENSE-GRANT.txt). T80 training data
-is separately subject to [ODbL and its data notice](../LICENSES/TRAINING-DATA.txt);
-see [the transformation method and verified weight lineage](TRAINING-METHOD.md).
-The lineage starts at a fresh NGN H512 initialization using trainer revision
-7ef9821, preserves that checkpoint through seeded H768 widening, and binds
-the trained export to the embedded hash. Corpus content pins are retained;
-historical corpus build inputs and checkpoints are not distributed.
+The source/model grant is [GPL-3.0-only](../LICENSE-GRANT.txt). T76 and T60/T70
+training data is separately subject to [ODbL and its data notice](../LICENSES/TRAINING-DATA.txt);
+see [the transformation method and training record](TRAINING-METHOD.md).
+The H1280 network was trained by NGN's trainer from a fresh initialization for
+60 epochs, and its final export is the embedded network. Corpus content pins
+are retained; historical corpus build inputs and checkpoints are not distributed.
 No opponent code, external network, subprocess reference engine, research
 operations or historical diagnostic experiment is in this source archive.
+
+## King-bucket table from Rodent V (new in 0.5.0)
+
+The 0.5.0 network's king-bucket layout, `trainer/kb_maps/recipe-v2.json`, is the
+`kingBucketTable` constant from
+[Rodent V by Naman Thanki and Pawel Koziol](https://github.com/nescitus/Rodent-V/tree/4b0e7880da112edd9dcbbe58120c5e1e80a1fb90),
+`nnue.go` lines 68-77 (the table is unchanged through b9c04be). Rodent V is licensed under the GNU GPL version 3; its
+license text is retained in [LICENSES/Rodent-V-GPL.txt](../LICENSES/Rodent-V-GPL.txt).
+The table assigns each king square to one of the network's 8 input buckets. It
+is a table of constants: NGN's trainer and engine read it with their own code,
+and every weight of the network was trained by NGN's trainer. 0.4.0's H768
+network used NGN's own default map, documented in `trainer/README.md`.
 
 ## Historical inventory: 0.2.0-rc.1 and dated replacement stages
 
 The following table and subsequent accounts describe earlier distributions
 and dated development states. They are preserved for attribution, including
 Rodent V by Naman Thanki and Pawel Koziol, Counter by Vadim Chizhov, and the
-Stockfish developers. They do not inventory the contents of 0.4.0.
+Stockfish developers. They do not inventory the contents of 0.5.0.
 
 | Component | Recorded origin | Preserved license evidence |
 | --- | --- | --- |

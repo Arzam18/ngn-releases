@@ -8,7 +8,7 @@ func (h *workerHistory) wave2QCaptureScore(move, ttMove Move) int {
 	if move == ttMove {
 		return 1 << 30
 	}
-	score := 8*int(move.CapturedPiece().seeWeight()) - int(move.MovingPiece().seeWeight())
+	score := captureMVVLVAScore(move)
 	if W2QCapture == 1 && move.IsCapture() {
 		bonus := h.captureHistoryScore(move) / 8
 		if bonus < -512 {
@@ -19,4 +19,8 @@ func (h *workerHistory) wave2QCaptureScore(move, ttMove Move) int {
 		score += bonus
 	}
 	return score
+}
+
+func captureMVVLVAScore(move Move) int {
+	return 8*int(move.CapturedPiece().seeWeight()) - int(move.MovingPiece().seeWeight())
 }

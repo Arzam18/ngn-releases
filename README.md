@@ -4,13 +4,17 @@ NGN is a UCI chess engine written in Go by every LLM released since 2025, at
 the request of Bryan Ehrlich. It started as an LLM benchmark and has become a
 serious attempt at a top-10 chess engine and the top chess engine written in
 Go. It brings together the best published techniques from the open-source
-engines we know of, implemented in NGN's own code. Version 0.4.0 plays with an
-NGN-trained network embedded in the executable; no sidecar is needed.
+engines we know of, implemented in NGN's own code. Version 0.5.0 has a new tree
+search and plays with a larger NGN-trained network embedded in the executable;
+no sidecar is needed.
 
 **How we're doing (November 29, 2026):** on the CCRL 40/15 single-CPU list, the
 top 10 starts at 3610. NGN 0.4.0 is provisionally 3533 ±77 from 30 games: about
 62nd, and roughly 77 Elo short of the top 10. Among engines written in Go it is
 provisionally first, ahead of Rodent V 1.2 at 3469 ±18.
+
+**NGN 0.5.0 (December 2, 2026)** is not rated by CCRL yet. In our own testing it
+scores +183 Elo [+170, +197] over 1,000 games against 0.4.0 (10+0.1, one thread).
 
 ## Strength
 
@@ -34,6 +38,9 @@ Go engine, ahead of Rodent V 1.2 at 3469 ±18; with 30 games the margin is still
 wide. None of the engines rated above NGN is written in Go, as far as their
 published sources show.
 
+**0.5.0 against 0.4.0 (our own testing, 10+0.1, one thread):** +183 Elo [+170, +197] over 1,000 games.
+CCRL has not rated 0.5.0 yet; the CCRL figures above are 0.4.0's and 0.3.0's.
+
 **0.4.0 against earlier NGN (our own testing, 10+0.1, one thread):** +222
 [+196, +248] Elo against 0.3.0 over 1,000 games, and +104 [+68, +140] against
 the October 19 development build over 385 games. Before CCRL tested it, our
@@ -51,35 +58,40 @@ list, Stockfish 19, is 3650 on 40/15 and 3803 on Blitz). The same kind of local
 calibration put 0.3.0 at 3462 against CCRL Blitz 1CPU anchors, and CCRL 40/15
 now rates it 3424.
 
-## 0.4.0 contents
+## 0.5.0 contents
 
 - **Engine:** NGN search, board, move generation, hashing, time management and
   NNUE inference, with the Go runtime and standard library. No external Go modules.
+  The default search is new in 0.5.0: a staged move picker, history and
+  correction-history tables, and new pruning, reduction and extension rules.
+  The previous search remains in the source; `SearchV2=0` selects it.
 - **Network:** NGNN3, 8 mirrored king-context buckets × 768 piece-square inputs,
-  768 hidden units per perspective (768×2 SCReLU), 8 material output buckets.
-  SHA-256 `2dcb6d936c0275927cb9e881f42e22558e618ad7e6fd998df6c4e5046d42c443`
-  (9,463,428 bytes). NGN's PyTorch trainer trains NGN-owned weights;
-  no other engine's trained network is included.
+  1,280 hidden units per perspective (1280×2 SCReLU), 8 material output buckets.
+  SHA-256 `c9983a6a48ca2300c0518d6a2891b0bc24cad85251c4d5f1e36eb0f42ba6cb4d`
+  (15,772,292 bytes). NGN's PyTorch trainer trained it from scratch for 60
+  epochs; no other engine's trained network is included. Its king-bucket layout
+  is Rodent V's king-bucket table, credited in [docs/THIRD_PARTY.md](docs/THIRD_PARTY.md).
 - **Training data:** public Leela Chess Zero training positions, search scores and
   game results, distributed by
   [official-stockfish/master-binpacks](https://huggingface.co/datasets/official-stockfish/master-binpacks)
-  including the ODbL T80 archive. The H768 manifest also names T76 and T60/T70
-  corpora. Verified fresh H512 initialization, H768 widening and corpus content
-  pins are documented in [data provenance and method](docs/TRAINING-METHOD.md)
+  as the ODbL files farseerT76 and T60T70wIsRightFarseer; 0.4.0's T80 archive
+  is not an input. The training record and corpus content pins are documented
+  in [data provenance and method](docs/TRAINING-METHOD.md)
   and [data notice](LICENSES/TRAINING-DATA.txt).
 - **Evaluation:** the embedded NGNN3 network is the default. `UseNNUE=false`
   selects NGN's classical evaluation. `EvalFile` can select another NGN network.
 - **Source:** engine and trainer, small owned test fixtures, license texts,
-  and the PGO build profile. Research operations and opponent engines are excluded.
+  the PGO build profile, and the release network and parameter profile in
+  `engine/candidate_assets/`. Research operations and opponent engines are excluded.
 
 The engine uses published chess-programming techniques. [NOTICE](NOTICE) and
-[docs/THIRD_PARTY.md](docs/THIRD_PARTY.md) preserve dated origins and named credits
-for earlier releases. [Release notes](RELEASE-NOTES-v0.4.0.md) describe changes.
+[docs/THIRD_PARTY.md](docs/THIRD_PARTY.md) credit the 0.5.0 king-bucket table and
+preserve dated origins and named credits for earlier releases.
+[Release notes](RELEASE-NOTES-v0.5.0.md) describe changes.
 
 ## UCI options
 
-The following is the complete option list printed by the 0.4.0 engine at startup.
-Tuning values are integer parameters; change them only for controlled experiments.
+The 0.5.0 engine advertises these options at startup:
 
 ```text
 option name Hash type spin default 128 min 1 max 1024
@@ -89,85 +101,41 @@ option name W2ScoreTime type spin default 0 min 0 max 1
 option name OwnBook type check default false
 option name EvalFile type string default <embedded>
 option name UseNNUE type check default true
-option name T1104ContPlies type spin default 0 min 0 max 1
-option name W2QCapture type spin default 0 min 0 max 1
-option name T1104Cuckoo type spin default 0 min 0 max 1
-option name T1104CorrMore type spin default 0 min 0 max 1
-option name W2NullVerify type spin default 0 min 0 max 1
-option name W2NullMargin type spin default 0 min 0 max 1
-option name W2CorrMargin type spin default 0 min 0 max 1
-option name W2QChecks type spin default 0 min 0 max 1
-option name T1104LowPly type spin default 0 min 0 max 1
-option name T1104PriorBonus type spin default 0 min 0 max 1
-option name NullMoveR type spin default 4 min 2 max 5
-option name NullMoveMinDepth type spin default 2 min 1 max 6
-option name LMRFullDepth type spin default 3 min 1 max 6
-option name T1104LMRDeeper type spin default 0 min 0 max 1
-option name LMRMoveThreshold type spin default 2 min 1 max 8
-option name T1104LMRCaptures type spin default 0 min 0 max 1
-option name T1104LMRFractional type spin default 0 min 0 max 1
-option name FutilityMargin type spin default 101 min 50 max 160
-option name FutilityMaxDepth type spin default 8 min 1 max 8
-option name ReverseFutilityMargin type spin default 69 min 40 max 300
-option name DeltaMargin type spin default 261 min 0 max 400
-option name SingularDepth type spin default 8 min 4 max 12
-option name SingularMargin type spin default 67 min 16 max 256
-option name T1104SingularDouble type spin default 0 min 0 max 1
-option name ExtensionBudget type spin default 29 min 4 max 64
-option name AspInit type spin default 18 min 4 max 40
-option name AspMult type spin default 171 min 110 max 250
-option name LMPBase type spin default 3 min 2 max 16
-option name LMRBase type spin default 0 min 0 max 300
-option name LMRDivisor type spin default 200 min 100 max 600
-option name HistoryLMRDivisor type spin default 2500 min 500 max 6000
-option name HistoryLMRCap type spin default 2 min 1 max 5
-option name RFPMaxDepth type spin default 7 min 1 max 12
-option name RFPImproving type spin default 1 min 0 max 3
-option name FutilityImproving type spin default 1 min 0 max 3
-option name LMPQuadratic type spin default 1 min 1 max 4
-option name LMPNonImprovingDivisor type spin default 2 min 1 max 5
-option name LMPMaxDepth type spin default 9 min 2 max 14
-option name SEECaptureDepth type spin default 4 min 1 max 8
-option name SEECaptureThreshold type spin default 100 min 0 max 400
-option name SEEQuietDepth type spin default 4 min 1 max 8
-option name SEEQuietSlope type spin default 80 min 0 max 300
-option name HistoryPruneDepth type spin default 3 min 1 max 8
-option name HistoryPruneThreshold type spin default 1000 min 100 max 4000
-option name HistoryPruneMoves type spin default 3 min 0 max 10
-option name NullMoveDepthDivisor type spin default 600 min 100 max 1200
-option name NullMoveOffset type spin default 1 min 0 max 4
-option name IIRDepth type spin default 4 min 2 max 10
-option name IIRPhase type spin default 8 min 0 max 24
-option name IIDDepth type spin default 4 min 2 max 10
-option name IIDReduction type spin default 2 min 1 max 4
-option name SingularMarginDivisor type spin default 32 min 8 max 96
-option name SingularTTDepthOffset type spin default 3 min 0 max 8
-option name HistoryRateCap type spin default 400 min 64 max 512
-option name HistoryRateScale type spin default 1 min 1 max 4
-option name HistoryBonusCap type spin default 2048 min 512 max 8192
-option name PawnCorrectionWeight type spin default 3 min 0 max 10
-option name NonPawnCorrectionWeight type spin default 3 min 0 max 10
-option name MinorCorrectionWeight type spin default 3 min 0 max 10
-option name SoftIncrementPercent type spin default 80 min 0 max 150
-option name HardSoftMultiplier type spin default 4 min 1 max 8
-option name HardBankPercent type spin default 30 min 1 max 100
 ```
 
-Pondering is not supported.
+`W2ScoreTime` 1 scales the time budget by how the search score moves between
+iterations; the default 0 leaves it off, as in 0.4.0.
+
+Search and time-management parameters are not advertised but are still accepted by
+`setoption`; start the engine with the environment variable `NGN_TUNABLES=1` to list
+them all. `SearchV2` selects the search: 1 (the default) is the 0.5.0 search, 0 the
+previous one. Tuning values are integer parameters; change them only for controlled
+experiments.
+
+Pondering is not advertised. If a GUI sends `go ponder` or `go infinite` anyway,
+`bestmove` waits for `stop` or `ponderhit`.
 
 ## Build
 
 Go 1.21.2 or newer is required. The commands below target x86-64-v3 (AVX2).
 
 ```sh
-GOAMD64=v3 go build -trimpath -ldflags "-X main.releaseVersion=0.4.0" -o ngn .
-GOOS=windows GOARCH=amd64 GOAMD64=v3 go build -trimpath -ldflags "-X main.releaseVersion=0.4.0" -o ngn.exe .
+GOAMD64=v3 go build -trimpath -tags=ngn_candidate -ldflags "-X main.releaseVersion=0.5.0" -o ngn .
+GOOS=windows GOARCH=amd64 GOAMD64=v3 go build -trimpath -tags=ngn_candidate -ldflags "-X main.releaseVersion=0.5.0" -o ngn.exe .
 ```
+
+Every build embeds the release network and parameter profile,
+`engine/candidate_assets/net.nnue` and `engine/candidate_assets/profile.txt`.
+The `ngn_candidate` tag only changes the recorded build setting; it is in the
+commands above because the release binaries were built with it.
 
 For byte-identical builds from checkouts with different publication histories,
 set `GOFLAGS=-buildvcs=false`; source archives contain no VCS metadata.
 Use the same Go version, CGO setting and bundled `default.pgo` for comparisons.
-The 0.4.0 release binaries were built with Go 1.27.3 and `CGO_ENABLED=0`; with
-those settings and `-buildvcs=false`, this source rebuilds them byte for byte.
+The 0.5.0 release binaries were built with Go 1.27.3 and
+`CGO_ENABLED=0 GOAMD64=v3 go build -trimpath -buildvcs=false -tags=ngn_candidate -ldflags "-X main.releaseVersion=0.5.0"`
+(with `GOOS=windows GOARCH=amd64` for Windows). With those settings, this
+source rebuilds them byte for byte: Linux `ngn` SHA-256 `1c47078666c7d3af78d4c9c18f7252ed335bdffc60fe7b96f213f90bfdb83199`,
+Windows `ngn.exe` SHA-256 `3c2e78b9d158cfb8db7d1489f9ff24d26637c1536112913e2940eae1d89ab8ae`.
 
 GPL-3.0-only; see [LICENSE](LICENSE) and [LICENSE-GRANT.txt](LICENSE-GRANT.txt).

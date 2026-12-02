@@ -51,13 +51,16 @@ def validation_metrics(model, shards, batch, device, lam, k):
     lambdas = (lam, 0.75, 0.0)
     total = torch.zeros(3, device=device, dtype=torch.float64)
     seen = 0
+    mixed_targets = isinstance(shards, Archive) and any(shards.q_scores)
     for raw_numpy in shards.batches(batch, 0, shuffle=False):
         raw = torch.from_numpy(np.ascontiguousarray(raw_numpy)).to(device)
         features, stm, score, result, bucket = decode_gpu(
             raw, model.buckets, model.king_map, model.king_buckets, model.threat_weights is not None)
         evaluation = model(features, stm, bucket)
+        q_scores = raw[:, 31].bool() if mixed_targets else None
         for i, objective_lambda in enumerate(lambdas):
-            total[i] += blended_loss(evaluation, score, result, objective_lambda, k).double() * len(raw_numpy)
+            total[i] += blended_loss(evaluation, score, result, objective_lambda, k,
+                                     q_scores).double() * len(raw_numpy)
         seen += len(raw_numpy)
     model.train()
     losses = (total / seen).tolist()
@@ -89,6 +92,8 @@ def parser() -> argparse.ArgumentParser:
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("--data", nargs="+", required=True, help="One or more quoted shard globs")
     cli.add_argument("--data-format", choices=("ngnp", "archive"), default="ngnp")
+    cli.add_argument("--archive-q-data", nargs="+", default=[],
+                     help="BTQ-tagged paths also listed in --data; use linear STM Q teacher targets")
     cli.add_argument("--archive-holdout-modulus", type=int, default=1024,
                      help="Archive board-content hash holdout fraction 1/N; N is a power of two")
     cli.add_argument("--archive-split-seed", type=int,
@@ -106,7 +111,8 @@ def parser() -> argparse.ArgumentParser:
     cli.add_argument("--format", type=int, choices=(1, 2, 3, 5, 6), help="Default: 1 for NB=1, otherwise 2")
     cli.add_argument("--residual-source", type=Path,
                      help="NGNN6: owned NGNN3 KB8/B8 zero-lift source (required)")
-    cli.add_argument("--kb-map", default="default", help="NGNN3/5: default or JSON file with 64 bucket IDs")
+    cli.add_argument("--recipe", choices=("v1", "v2"), help="H768/B8 from-scratch recipe preset")
+    cli.add_argument("--kb-map", default="default", help="NGNN3/5: default, recipe-v2 or JSON file with 64 bucket IDs")
     cli.add_argument("--king-factorizer", action="store_true",
                      help="NGNN3/5: learn shared feature rows plus king-bucket residuals; fold at export")
     cli.add_argument("--fake-quantize", action="store_true",
@@ -133,13 +139,30 @@ def parser() -> argparse.ArgumentParser:
     restart = cli.add_mutually_exclusive_group()
     restart.add_argument("--resume", type=Path)
     restart.add_argument("--warm-start", type=Path, help="Initialize NGNN5 from NGNN3; reset optimizer and schedule")
+    cli.add_argument("--stop-after-epoch", type=int,
+                     help="Pause after this epoch without shortening the fixed total cosine schedule")
     cli.add_argument("--keep-best-only", action="store_true",
                      help="Retain latest and best checkpoints/exports instead of every epoch")
     return cli
 
 
+def apply_recipe(args):
+    """Recipe presets preserve v1 defaults and keep explicit overrides reviewable."""
+    if args.recipe is not None:
+        if args.format not in (None, 3) or args.hidden != 768 or args.buckets != 8:
+            raise ValueError("Recipe presets require H768, --buckets 8 and NGNN3")
+        args.format = 3
+        if args.recipe == "v2":
+            args.kb_map = "recipe-v2" if args.kb_map == "default" else args.kb_map
+            args.king_factorizer = True
+            args.min_lr_ratio = 0.0025
+        if args.decay != "cosine":
+            raise ValueError("Recipe presets require cosine decay")
+    return args
+
+
 def main() -> None:
-    args = parser().parse_args()
+    args = apply_recipe(parser().parse_args())
     validate_hidden(args.hidden)
     validate_buckets(args.buckets)
     args.format = args.format or (2 if args.buckets > 1 else 1)
@@ -170,6 +193,8 @@ def main() -> None:
             or not 0 <= args.wdl <= 1 or args.positions_per_epoch < 0 or args.weight_decay < 0
             or args.decay_steps < 1 or not 0 < args.gamma <= 1 or not 0 <= args.min_lr_ratio <= 1):
         raise ValueError("Invalid training options")
+    if args.stop_after_epoch is not None and not 1 <= args.stop_after_epoch <= args.epochs:
+        raise ValueError("--stop-after-epoch must be in [1, --epochs]")
     torch.set_num_threads(args.threads)
     torch.set_num_interop_threads(1)
     torch.set_float32_matmul_precision("high")
@@ -188,9 +213,12 @@ def main() -> None:
             raise ValueError("Archive uses its own content holdout and lacks NGNP flags/ply; "
                              "--record-counts, --validation-data, NGNP split options and custom filters are unsupported")
         args.archive_split_seed = args.seed if args.archive_split_seed is None else args.archive_split_seed
-        shards = Archive(args.data, args.block_records, args.archive_split_seed, args.archive_holdout_modulus)
+        shards = Archive(args.data, args.block_records, args.archive_split_seed,
+                         args.archive_holdout_modulus, q_paths=args.archive_q_data)
         validation = shards.holdout()
     else:
+        if args.archive_q_data:
+            raise ValueError("--archive-q-data requires --data-format archive")
         if args.ngnp_holdout_modulus:
             if args.validation_data:
                 raise ValueError("NGNP content holdout cannot be combined with --validation-data")
@@ -242,12 +270,14 @@ def main() -> None:
                 "seed", "precision", "data")
         differences = [key for key in same if saved[key] != getattr(args, key)]
         for key, default in (("buckets", 1), ("format", 1), ("king_factorizer", False),
-                             ("fake_quantize", False)):
+                             ("fake_quantize", False), ("recipe", None)):
             if saved.get(key, default) != getattr(args, key):
                 differences.append(key)
         if saved.get("data_format", "ngnp") != args.data_format:
             differences.append("data_format")
         if args.data_format == "archive":
+            if saved.get("archive_q_data", []) != args.archive_q_data:
+                differences.append("archive_q_data")
             for key in ("archive_holdout_modulus", "archive_split_seed"):
                 if saved.get(key) != getattr(args, key):
                     differences.append(key)
@@ -301,17 +331,20 @@ def main() -> None:
     # Restore this metadata even when resume has no further epochs to execute.
     write_history(args.out / "history.json", history)
 
+    mixed_targets = bool(args.archive_q_data)
+
     def objective(raw):
         features, stm, score, result, bucket = decode_gpu(
             raw, args.buckets, model.king_map, model.king_buckets, model.threat_weights is not None)
-        return blended_loss(model(features, stm, bucket), score, result, args.wdl, args.k)
+        q_scores = raw[:, 31].bool() if mixed_targets else None
+        return blended_loss(model(features, stm, bucket), score, result, args.wdl, args.k, q_scores)
 
     print(json.dumps({"device": str(device), "torch": torch.__version__, "raw_records": shards.raw_count,
                       "filtered_records": shards.count, "positions_per_epoch": positions,
                       "validation_records": validation.count if validation else 0,
                       "steps_per_epoch": steps_per_epoch, "config": config}), flush=True)
     model.train()
-    for epoch in range(first_epoch, args.epochs):
+    for epoch in range(first_epoch, args.stop_after_epoch or args.epochs):
         if device.type == "cuda":
             torch.cuda.synchronize()
         started = time.perf_counter()
@@ -336,6 +369,11 @@ def main() -> None:
             losses += loss.detach() * len(raw_numpy)
             seen += len(raw_numpy)
             step, updates = step + 1, updates + 1
+            if updates % 1000 == 0:
+                elapsed = time.perf_counter() - started
+                print(json.dumps({"event": "training_progress", "epoch": epoch + 1,
+                                  "positions": seen, "seconds": elapsed,
+                                  "positions_per_second": seen / elapsed}), flush=True)
             if updates == 10:
                 if device.type == "cuda":
                     torch.cuda.synchronize()

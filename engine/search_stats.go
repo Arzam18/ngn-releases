@@ -49,6 +49,11 @@ func (info *SearchInfo) publishNodesIfDue(force bool) {
 // excludes result, depth, PV, repetition, root, clock, and owner fields.
 func addSearchMonotonicCounters(dst, src *SearchInfo) {
 	dst.Nodes += src.Nodes
+	dst.LegacyNodes += src.LegacyNodes
+	dst.LegalChildren += src.LegalChildren
+	dst.ChildPositionsEntered += src.ChildPositionsEntered
+	dst.ExtensionPlies += src.ExtensionPlies
+	dst.AppliedExtensionPlies += src.AppliedExtensionPlies
 	dst.FutilityPrunes += src.FutilityPrunes
 	dst.NullMoveCutoffs += src.NullMoveCutoffs
 	dst.NullVerifySearches += src.NullVerifySearches
@@ -73,6 +78,15 @@ func addSearchMonotonicCounters(dst, src *SearchInfo) {
 	dst.SingularExtensions += src.SingularExtensions
 	dst.RecaptureExtensions += src.RecaptureExtensions
 	dst.PassedPawnExtensions += src.PassedPawnExtensions
+	for bound := range dst.CorrectionUpdates {
+		for direction := range dst.CorrectionUpdates[bound] {
+			dst.CorrectionUpdates[bound][direction] += src.CorrectionUpdates[bound][direction]
+		}
+	}
+	dst.CorrectionSuppressed += src.CorrectionSuppressed
+	dst.ImprovingDifferences += src.ImprovingDifferences
+	dst.QStalemateProbes += src.QStalemateProbes
+	dst.QStalemates += src.QStalemates
 	dst.MoveLoopNodes += src.MoveLoopNodes
 	dst.TTMoveListed += src.TTMoveListed
 	for i := range dst.CutIdxHist {
@@ -117,6 +131,7 @@ func addSearchMonotonicCounters(dst, src *SearchInfo) {
 	dst.AspAbandoned += src.AspAbandoned
 	dst.RootBestMoveChanges += src.RootBestMoveChanges
 	dst.IIDSearches += src.IIDSearches
+	dst.IIRReductions += src.IIRReductions
 	dst.SingularTries += src.SingularTries
 	dst.ExtBudgetClamps += src.ExtBudgetClamps
 }

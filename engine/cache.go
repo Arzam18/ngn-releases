@@ -61,8 +61,9 @@ func Pack(move Move, score int16, depth int8, bound NodeType, age uint16, pv boo
 }
 
 func Unpack(data uint64) (Move, int16, int8, NodeType, uint16, bool) {
-	return Move(data >> 32 & ttMoveMask), int16(data), int8(data >> 16 & 127),
-		NodeType(data >> 59 & 3), uint16(data >> 23 & 255), data&(1<<31) != 0
+	moveAndBound, evalAndFlags := uint32(data>>32), uint32(data)
+	return Move(moveAndBound & uint32(ttMoveMask)), int16(evalAndFlags), int8(evalAndFlags >> 16 & 127),
+		NodeType(moveAndBound >> 27 & 3), uint16(evalAndFlags >> 23 & 255), int32(evalAndFlags) < 0
 }
 
 func RoundPowerOfTwo(n int) int {
@@ -164,21 +165,61 @@ func (c *Cache) Set(hash uint64, move Move, score int16, depth int8, bound NodeT
 	}
 }
 
+// Probe keys in way order and load the payload only for a matching key.
+// The occupancy bit distinguishes a stored zero key from an empty slot.
+func probeTTCluster(cluster *[ttWays]ttRecord, hash uint64) uint64 {
+	if cluster[0].hash == hash {
+		if payload := cluster[0].payload; payload&ttOccupied != 0 {
+			return payload
+		}
+	}
+	for i := 1; i < ttWays; i++ {
+		if cluster[i].hash == hash {
+			if payload := cluster[i].payload; payload&ttOccupied != 0 {
+				return payload
+			}
+		}
+	}
+	return 0
+}
+
+func ttProbeResult(data uint64) (Move, int16, int8, NodeType, bool, bool) {
+	if data == 0 {
+		return EmptyMove, 0, 0, 0, false, false
+	}
+	move, score, depth, bound, _, pv := Unpack(data)
+	return move, score, depth, bound, true, pv
+}
+
 func (c *Cache) Get(hash uint64) (Move, int16, int8, NodeType, bool, bool) {
 	first := c.index(hash)
 	if c.mode == TTSynchronized {
-		lock := &c.stripes[(first/ttWays)%ttStripeCount]
-		lock.Lock()
-		defer lock.Unlock()
+		return c.getSynchronized(hash, first)
 	}
-	for i := first; i < first+ttWays; i++ {
-		record := c.items[i]
-		if record.payload&ttOccupied != 0 && record.hash == hash {
-			move, score, depth, bound, _, pv := Unpack(record.payload)
-			return move, score, depth, bound, true, pv
-		}
+	cluster := (*[ttWays]ttRecord)(c.items[first : first+ttWays])
+	// Keep the ordered probe and unpack in the direct path. An unoccupied
+	// key match, including an empty zero-key way, falls through to later ways.
+	var payload uint64
+	switch {
+	case cluster[0].hash == hash && cluster[0].payload&ttOccupied != 0:
+		payload = cluster[0].payload
+	case cluster[1].hash == hash && cluster[1].payload&ttOccupied != 0:
+		payload = cluster[1].payload
+	case cluster[2].hash == hash && cluster[2].payload&ttOccupied != 0:
+		payload = cluster[2].payload
+	case cluster[3].hash == hash && cluster[3].payload&ttOccupied != 0:
+		payload = cluster[3].payload
 	}
-	return EmptyMove, 0, 0, 0, false, false
+	return ttProbeResult(payload)
+}
+
+// Keep the lock's deferred cleanup off the direct, single-worker probe path.
+func (c *Cache) getSynchronized(hash uint64, first uint) (Move, int16, int8, NodeType, bool, bool) {
+	lock := &c.stripes[(first/ttWays)%ttStripeCount]
+	lock.Lock()
+	defer lock.Unlock()
+	cluster := (*[ttWays]ttRecord)(c.items[first : first+ttWays])
+	return ttProbeResult(probeTTCluster(cluster, hash))
 }
 
 // UCI hashfull samples 256 evenly spaced clusters across the allocation,

@@ -418,3 +418,23 @@ This is a conservative planning estimate, not a measured peak or a device
 capacity guarantee. There is no B*KB*42564 dense threat matrix (41.57 GiB at this
 batch size). AdamW implementations may need extra parameter-sized temporaries;
 allow a further 339 MiB if using foreach rather than sequential CPU updates.
+
+## Recipe v2 king map (NGN 0.5.0 network)
+
+`--recipe v1 --hidden 768 --buckets 8` retains the earlier default king map,
+no factorizer and the cosine 10% tail. `--recipe v2` selects
+`trainer/kb_maps/recipe-v2.json`, enables the existing shared-row factorizer
+and ends cosine LR at 0.0025 of its initial value. The mirrored home rank
+has four individual files; rank 2 uses two pairs, ranks 3–4 share one bucket,
+and ranks 5–8 share one bucket. `--kb-map recipe-v2` or a JSON path also works
+without a preset. NGNN3 stores all 64 map bytes unchanged in its header;
+shared rows are folded before quantization, so inference cost is unchanged.
+
+The recipe-v2 map reproduces the king-bucket table of Rodent V by Naman Thanki
+and Pawel Koziol (`kingBucketTable` in Rodent V's `nnue.go`). Only those 64
+bucket numbers are taken. NGN 0.5.0's network uses this map; it was trained by
+this trainer from a fresh initialization, and no Rodent code or weights are used.
+
+`--stop-after-epoch N` pauses after a complete checkpoint while retaining
+`--epochs` as the original schedule horizon. Resume with the same total epochs
+and training arguments.

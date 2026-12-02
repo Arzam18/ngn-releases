@@ -14,6 +14,7 @@ type evaluatorBackend uint8
 const (
 	evaluatorBackendHCE evaluatorBackend = iota
 	evaluatorBackendNGNN1
+	evaluatorBackendSF17
 )
 
 type evaluatorModelIdentity struct {
@@ -21,6 +22,9 @@ type evaluatorModelIdentity struct {
 	adapterRevision uint32
 	hceGeneration   uint64
 	network         *NGNN1Network
+	sf17            *sf17Network
+	sf17Scale       float64
+	sf17Post        bool
 }
 type evaluatorModel struct{ identity evaluatorModelIdentity }
 
@@ -36,6 +40,7 @@ type workerEvaluator struct {
 	model              evaluatorModel
 	hce                *hceEvaluator
 	nnue               *ngnn1State
+	sf17               *sf17Worker
 	depth              int
 	staticOracle       func(*Position) int
 	transitionObserver func(*Position, *workerEvaluator)
@@ -54,6 +59,11 @@ func (m evaluatorModel) newWorker(hce *hceEvaluator) (*workerEvaluator, error) {
 			return nil, fmt.Errorf("%w: missing NGNN1 network", errWorkerEvaluator)
 		}
 		e.nnue = &ngnn1State{network: m.identity.network}
+	case evaluatorBackendSF17:
+		if !sf17Available || m.identity.sf17 == nil {
+			return nil, fmt.Errorf("%w: missing Stockfish 17 network", errWorkerEvaluator)
+		}
+		e.sf17 = m.identity.sf17.newWorker()
 	default:
 		return nil, fmt.Errorf("%w: unsupported backend", errWorkerEvaluator)
 	}
@@ -74,6 +84,8 @@ func (e *workerEvaluator) Reset(pos *Position) error {
 	e.depth = 0
 	if e.nnue != nil {
 		e.nnue.reset(pos)
+	} else if e.sf17 != nil {
+		e.sf17.reset(pos)
 	}
 	return nil
 }
@@ -101,6 +113,12 @@ func (e *workerEvaluator) PrepareMove(pos *Position, move Move) (workerEvalMove,
 		}
 		return workerEvalMove{delta: ngnn1MoveDelta(move)}, nil
 	}
+	if e.sf17 != nil {
+		if pos == nil || !validPiece(move.MovingPiece()) {
+			return workerEvalMove{}, errWorkerEvaluator
+		}
+		return workerEvalMove{delta: e.sf17.prepare(pos, move)}, nil
+	}
 	return workerEvalMove{}, nil
 }
 func (e *workerEvaluator) PushMove(pos *Position, transition workerEvalMove) error {
@@ -114,6 +132,8 @@ func (e *workerEvaluator) PushMove(pos *Position, transition workerEvalMove) err
 		} else {
 			e.nnue.pushPosition(e.depth, transition.delta, pos)
 		}
+	} else if e.sf17 != nil {
+		e.sf17.push(e.depth, transition.delta, pos)
 	}
 	e.observeTransition(pos)
 	return nil
@@ -131,6 +151,8 @@ func (e *workerEvaluator) PushNull(pos *Position, transition workerEvalNull) err
 	e.depth++
 	if e.nnue != nil {
 		e.nnue.push(e.depth, ngnn1Delta{})
+	} else if e.sf17 != nil {
+		e.sf17.push(e.depth, ngnn1Delta{}, pos)
 	}
 	e.observeTransition(pos)
 	return nil
@@ -151,10 +173,24 @@ func (e *workerEvaluator) SearchSTM(pos *Position) int {
 	}
 	if e.nnue != nil {
 		n := e.nnue.network
-		return e.nnue.evaluatePosition(e.depth, pos, n)
+		return scaleNNUESearchScore(e.nnue.evaluatePosition(e.depth, pos, n), pos)
+	}
+	if e.sf17 != nil {
+		return e.sf17.evaluate(e.depth, pos, e.model.identity.sf17Scale, e.model.identity.sf17Post)
 	}
 	return e.hce.SearchSTM(pos)
 }
+
+// searchStaticEval damps the NNUE score after the backend has evaluated the
+// position, so cached NNUE data remains independent of the halfmove clock.
+func (e *workerEvaluator) searchStaticEval(pos *Position) int {
+	score := e.SearchSTM(pos)
+	if NNUERule50 != 0 && e.model.identity.backend != evaluatorBackendHCE {
+		return score * (FiftyMoveDampBudget - int(pos.HalfMoveClock)) / FiftyMoveDampBudget
+	}
+	return score
+}
+
 func (e *workerEvaluator) LegacyUndampedSTM(pos *Position) int {
 	if e == nil || pos == nil || e.hce == nil {
 		panic(errWorkerEvaluator)
@@ -162,9 +198,8 @@ func (e *workerEvaluator) LegacyUndampedSTM(pos *Position) int {
 	if e.staticOracle != nil {
 		return e.staticOracle(pos)
 	}
-	if e.nnue != nil {
-		n := e.nnue.network
-		return e.nnue.evaluatePosition(e.depth, pos, n)
+	if e.nnue != nil || e.sf17 != nil {
+		return e.searchStaticEval(pos)
 	}
 	return e.hce.LegacyUndampedSTM(pos)
 }
