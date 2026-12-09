@@ -1,0 +1,58 @@
+NGN 0.5.0 Android ARM64 NEON port
+=================================
+
+Target source: ngn-releases-main(New).zip (NGN 0.5.0)
+Previous Android source: ngn-releases-main (android).zip (NGN 0.4.0)
+
+Ported Android functionality
+----------------------------
+- Carried forward the ARMv8-A Advanced SIMD (NEON) NGNN1 int32 accumulator
+  row update and dot-product assembly kernels.
+- Carried forward the ARMv8-A NEON compact int16 accumulator kernels.
+- Added Go ARM64 wrappers for compact kernels and the new 0.5.0 AVX-only
+  call sites. AVX2 pair and AVX-512 refresh paths remain disabled on ARM64 and
+  use the existing portable Go implementations.
+- Updated generic-kernel build constraints so regular ARM64 builds select the
+  NEON implementation while purego/race builds continue to use Go fallbacks.
+- Extended the ARM64 differential tests to include the new H1280 width used by
+  the 0.5.0 release network.
+- Added release-pinned network retrieval for the v0.5.0 embedded asset. The
+  supplied source ZIP omits candidate_assets/net.nnue even though the source
+  contains a go:embed directive; the workflow now downloads and verifies the
+  exact asset before any Go build.
+- Added the Android ARM64 build script and GitHub Actions workflow, updated to
+  version 0.5.0 and the new candidate_assets network path.
+
+Network pin
+-----------
+File: engine/candidate_assets/net.nnue
+Size: 15,772,292 bytes
+SHA-256: c9983a6a48ca2300c0518d6a2891b0bc24cad85251c4d5f1e36eb0f42ba6cb4d
+
+Architecture notes
+------------------
+- The default 0.5.0 network remains NGNN3 H1280/KB8/NB8 with signed-int16
+  transformer weights and accumulators; it uses ARMv8-A NEON, not DotProd.
+- Newly added NGNN7 and paired NGP1 formats compile through the source's
+  generic Go implementations on ARM64. They have not been given new NEON or
+  DotProd assembly kernels in this port.
+- Search, move generation, evaluation arithmetic, network layout, UCI behavior,
+  and the v0.5.0 search changes are not intentionally modified.
+
+Validation
+----------
+- Host package compile-only test: passed using Go 1.23.2 and a temporary
+  non-empty embed fixture; no model-validity claim is made from that fixture.
+- Host go vet: passed.
+- Linux/ARM64 kernel-test cross-compilation: passed.
+- Android/ARM64 build with CGO disabled and PGO disabled for this local
+  toolchain validation: passed using Go 1.23.2.
+- ELF inspection: AArch64 PIE; /system/bin/linker64 interpreter; all PT_LOAD
+  alignments 0x4000; no DT_NEEDED shared-library dependencies.
+- Linked unstripped Android binary: NGNN1 and compact ARM64 assembly symbols
+  present; VLD1, VST1, VADD, VSUB, VSMAX, VSMIN, VMUL and VSXTL observed.
+- The supplied environment could not download the network from GitHub, and
+  Go 1.27.3 was not installed locally. The workflow pins Go 1.27.3 and verifies
+  the actual network before testing/building.
+- Native ARM64 differential test execution, Go 1.27.3 PGO build, and Android
+  device runtime remain pending GitHub Actions/device verification.

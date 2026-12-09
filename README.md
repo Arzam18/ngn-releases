@@ -129,6 +129,23 @@ Every build embeds the release network and parameter profile,
 The `ngn_candidate` tag only changes the recorded build setting; it is in the
 commands above because the release binaries were built with it.
 
+For Android ARM64, the repository includes an ARMv8-A NEON backend for the
+NGNN1 and compact int16 accumulator kernels. The 0.5.0 NGNN3 H1280 default
+network is embedded into the engine executable; the build script downloads and
+verifies its release-pinned 15,772,292-byte asset before compiling. Build with
+Go 1.27.3 and CGO disabled:
+
+```sh
+bash scripts/fetch-release-network.sh
+bash scripts/build-android-arm64.sh
+```
+
+The Android workflow runs the NEON differential tests on a native ARM64 runner,
+checks the linked NEON instructions, and validates the Android PIE,
+`/system/bin/linker64` interpreter and 16 KiB ELF segment alignment. NGNN7 and
+NGP1 evaluator formats introduced in 0.5.0 retain their portable Go kernels on
+ARM64 in this port. The default NGNN3 int16 network does not require DotProd.
+
 For byte-identical builds from checkouts with different publication histories,
 set `GOFLAGS=-buildvcs=false`; source archives contain no VCS metadata.
 Use the same Go version, CGO setting and bundled `default.pgo` for comparisons.
