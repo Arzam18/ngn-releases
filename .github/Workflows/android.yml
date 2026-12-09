@@ -1,0 +1,262 @@
+name: NGN Android ARM64 NEON
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+    paths:
+      - '.github/workflows/android.yml'
+      - 'scripts/build-android-arm64.sh'
+      - 'scripts/fetch-release-network.sh'
+      - 'engine/**'
+      - 'main.go'
+      - 'build_info.go'
+      - 'go.mod'
+      - 'default.pgo'
+      - 'README.md'
+      - 'RELEASE-NOTES-v0.5.0.md'
+  pull_request:
+    branches: [ main ]
+    paths:
+      - '.github/workflows/android.yml'
+      - 'scripts/build-android-arm64.sh'
+      - 'scripts/fetch-release-network.sh'
+      - 'engine/**'
+      - 'main.go'
+      - 'build_info.go'
+      - 'go.mod'
+      - 'default.pgo'
+      - 'README.md'
+      - 'RELEASE-NOTES-v0.5.0.md'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ngn-android-arm64-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test-arm64-neon:
+    name: Execute NEON kernel differential tests on ARM64
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 35
+
+    steps:
+      - name: Checkout NGN 0.5.0 source
+        uses: actions/checkout@v4
+
+      - name: Set up Go 1.27.3
+        uses: actions/setup-go@v6
+        with:
+          go-version: '1.27.3'
+          check-latest: false
+
+      - name: Verify native ARM64 runner and source
+        shell: bash
+        run: |
+          set -euo pipefail
+          uname -a
+          test "$(go env GOARCH)" = arm64
+          test "$(go env GOOS)" = linux
+          test -s engine/ngnn1_kernels_arm64.go
+          test -s engine/ngnn1_kernels_arm64.s
+          test -s engine/ngnn_compact_kernels_arm64.go
+          test -s engine/ngnn_compact_kernels_arm64.s
+          test -s engine/ngnn_kernels_arm64_test.go
+          echo "Native Go architecture: $(go env GOARCH)"
+          echo 'Requested baseline ISA: ARMv8-A (GOARM64=v8.0)'
+
+      - name: Download and verify 0.5.0 release-pinned NNUE
+        shell: bash
+        run: bash scripts/fetch-release-network.sh
+
+      - name: Execute source and NEON differential tests
+        shell: bash
+        env:
+          CGO_ENABLED: '0'
+          GOFLAGS: '-buildvcs=false'
+          GOARM64: 'v8.0'
+        run: |
+          set -euo pipefail
+          go test -short ./...
+          go vet ./...
+
+      - name: Build and UCI-smoke-test native ARM64 engine
+        shell: bash
+        env:
+          CGO_ENABLED: '0'
+          GOFLAGS: '-buildvcs=false'
+          GOARM64: 'v8.0'
+        run: |
+          set -euo pipefail
+          BIN="$RUNNER_TEMP/ngn-linux-arm64-neon-smoke"
+          go build -trimpath -tags=ngn_candidate -pgo=default.pgo \
+            -ldflags='-X main.releaseVersion=0.5.0' -o "$BIN" .
+          chmod +x "$BIN"
+          printf 'uci\nisready\nquit\n' | timeout 30 "$BIN" | tee "$RUNNER_TEMP/ngn-arm64-uci.txt"
+          grep -q '^uciok$' "$RUNNER_TEMP/ngn-arm64-uci.txt"
+          grep -q '^readyok$' "$RUNNER_TEMP/ngn-arm64-uci.txt"
+          echo 'Native ARM64 UCI handshake passed with the 0.5.0 embedded NNUE loaded.'
+
+  build-android-arm64:
+    needs: test-arm64-neon
+    name: Build NGN 0.5.0 ARM64 NEON
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout NGN 0.5.0 source
+        uses: actions/checkout@v4
+
+      - name: Set up Go 1.27.3
+        uses: actions/setup-go@v6
+        with:
+          go-version: '1.27.3'
+          check-latest: false
+
+      - name: Verify Go toolchain and Android source files
+        shell: bash
+        run: |
+          set -euo pipefail
+          go version
+          test "$(go version | awk '{print $3}')" = 'go1.27.3'
+          test -s go.mod
+          test -s default.pgo
+          test -s engine/default_net_candidate.go
+          test -s engine/candidate_assets/profile.txt
+          test -s engine/ngnn1_kernels_arm64.go
+          test -s engine/ngnn1_kernels_arm64.s
+          test -s engine/ngnn_compact_kernels_arm64.go
+          test -s engine/ngnn_compact_kernels_arm64.s
+          test -s engine/ngnn_kernels_arm64_test.go
+          test -s scripts/build-android-arm64.sh
+          test -s scripts/fetch-release-network.sh
+          bash -n scripts/build-android-arm64.sh
+          bash -n scripts/fetch-release-network.sh
+
+      - name: Download and verify 0.5.0 release-pinned NNUE
+        shell: bash
+        run: bash scripts/fetch-release-network.sh
+
+      - name: Run source tests on the host
+        shell: bash
+        env:
+          CGO_ENABLED: '0'
+          GOFLAGS: '-buildvcs=false'
+        run: |
+          set -euo pipefail
+          go test -short ./...
+          go vet ./...
+
+      - name: Cross-compile ARM64 NEON kernel tests
+        shell: bash
+        env:
+          CGO_ENABLED: '0'
+          GOFLAGS: '-buildvcs=false'
+          GOOS: linux
+          GOARCH: arm64
+          GOARM64: v8.0
+        run: |
+          set -euo pipefail
+          go test -c -o "$RUNNER_TEMP/ngn-engine-arm64-kernel-tests" ./engine
+          file "$RUNNER_TEMP/ngn-engine-arm64-kernel-tests"
+          file "$RUNNER_TEMP/ngn-engine-arm64-kernel-tests" | grep -q 'ARM aarch64'
+
+      - name: Build Android ARM64 NEON engine
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p build
+          bash scripts/build-android-arm64.sh "$GITHUB_WORKSPACE/build/ngn-0.5.0-android-arm64-neon"
+
+      - name: Verify Android executable
+        shell: bash
+        run: |
+          set -euo pipefail
+          BIN='build/ngn-0.5.0-android-arm64-neon'
+          test -s "$BIN"
+
+          echo '===== Executable format ====='
+          file "$BIN" | tee build/android-file.txt
+          file "$BIN" | grep -q 'ELF 64-bit LSB pie executable, ARM aarch64'
+
+          readelf -h "$BIN" | tee build/android-elf-header.txt
+          grep -q 'Type:.*DYN' build/android-elf-header.txt
+          grep -q 'Machine:.*AArch64' build/android-elf-header.txt
+
+          echo '===== Android interpreter ====='
+          readelf -lW "$BIN" | tee build/android-program-headers.txt
+          grep -Fq '/system/bin/linker64' build/android-program-headers.txt
+
+          echo '===== 16 KiB PT_LOAD alignment ====='
+          python3 - "$BIN" <<'PY'
+          import re
+          import subprocess
+          import sys
+
+          binary = sys.argv[1]
+          text = subprocess.check_output(["readelf", "-lW", binary], text=True)
+          aligns = [int(value, 16) for value in re.findall(
+              r"^\s*LOAD\s+.*\s+(0x[0-9a-fA-F]+)\s*$", text, re.MULTILINE
+          )]
+          if not aligns:
+              raise SystemExit("ERROR: no PT_LOAD segments found")
+          print("PT_LOAD alignments:", ", ".join(hex(value) for value in aligns))
+          if any(value < 0x4000 for value in aligns):
+              raise SystemExit("ERROR: segment alignment is below 16 KiB")
+          print("OK: every PT_LOAD segment is aligned to at least 16 KiB")
+          PY
+
+          echo '===== Dynamic dependencies ====='
+          readelf -d "$BIN" | tee build/android-dynamic.txt
+          if grep -q '(NEEDED)' build/android-dynamic.txt; then
+            echo 'ERROR: pure-Go Android binary unexpectedly has dynamic dependencies.'
+            exit 1
+          fi
+
+          echo '===== Release identity ====='
+          sha256sum "$BIN" | tee build/SHA256SUMS.txt
+          {
+            echo 'Engine: NGN'
+            echo 'Version: 0.5.0'
+            echo 'Target: Android arm64-v8a'
+            echo 'Architecture: ARMv8-A Advanced SIMD (NEON)'
+            echo 'Go toolchain: go1.27.3'
+            echo 'CGO: disabled'
+            echo 'Build mode: PIE'
+            echo 'ELF PT_LOAD alignment: 16 KiB'
+            echo 'NNUE: NGNN3 H1280/KB8/NB8 embedded'
+            echo 'NNUE SHA-256: c9983a6a48ca2300c0518d6a2891b0bc24cad85251c4d5f1e36eb0f42ba6cb4d'
+            echo 'DotProd: not required by the default int16 NGNN3 network'
+            echo "Source commit: $GITHUB_SHA"
+          } | tee build/build-info.txt
+
+          {
+            echo '### NGN 0.5.0 Android ARM64 NEON build'
+            echo '- Artifact contains the engine executable only; the network is embedded.'
+            echo '- ARMv8-A NEON kernels were verified in the linked executable before stripping.'
+            echo '- ELF: AArch64 PIE, Android linker, 16 KiB PT_LOAD alignment.'
+            echo '- No external shared-library dependencies.'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Prepare engine-only artifact
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p artifact
+          cp build/ngn-0.5.0-android-arm64-neon artifact/ngn
+          cp build/SHA256SUMS.txt artifact/
+          cp build/build-info.txt artifact/
+          chmod +x artifact/ngn
+          (cd artifact && sha256sum ngn > SHA256SUMS-artifact.txt)
+          ls -lah artifact
+
+      - name: Upload NGN Android ARM64 NEON
+        uses: actions/upload-artifact@v4
+        with:
+          name: ngn-0.5.0-android-arm64-neon
+          path: artifact/*
+          if-no-files-found: error
+          retention-days: 30
+          compression-level: 9
