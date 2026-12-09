@@ -1,4 +1,4 @@
-//go:build !amd64 || !amd64.v3 || purego || race
+//go:build ((!amd64 || !amd64.v3) && !arm64) || purego || race
 
 package engine
 
