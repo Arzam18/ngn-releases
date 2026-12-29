@@ -1,0 +1,59 @@
+NGN 0.6.0 Android ARM64 NEON port
+=================================
+
+Target source: NGN 0.6.0 (uploaded new-source archive)
+Previous adapted source: NGN 0.5.0 Android ARM64 NEON port
+
+Ported Android functionality
+----------------------------
+- Carried forward the ARMv8-A Advanced SIMD (NEON) NGNN1 int32 accumulator
+  row-update and output-dot kernels.
+- Carried forward the ARMv8-A NEON compact int16 accumulator row and dot
+  kernels.
+- Updated the generic-kernel build constraints so regular ARM64 builds select
+  the NEON implementation; purego and race builds continue selecting the Go
+  fallback.
+- Added the NGN 0.6.0 compact batched-refresh wrapper. It applies PP3Wide
+  removed/added rows by calling the existing NEON int16 row kernels.
+- Extended differential tests to exercise the 768-wide transformer used by
+  NGN 0.6.0 and the compact batched-refresh entry point.
+- Updated the release-network fetch and Android build scripts for the 0.6.0
+  network and release profile.
+- Added an ARM64 native differential-test/UCI CI job and an Android ARM64
+  cross-build/ELF-verification job.
+- Kept the source-provided `default.pgo` profile in the release builds; the
+  Android build does not collect a new profile on the cross-target binary.
+
+NGN 0.6.0 network pin
+---------------------
+File: engine/candidate_assets/net.nnue
+SHA-256:
+  a3b04ca8cf9e2724a8f0fbaa202093c0154eb5fa9f10ee4a41faec4743ac3f68
+
+The supplied new-source ZIP omits the network file even though the source
+embeds it. The Android workflow downloads the exact file from the upstream
+repository and verifies this SHA-256 before tests or builds. The network is not
+included in the source overlay ZIP.
+
+Architecture notes
+------------------
+- The 0.6.0 default model is NGP2 v4 with 768 hidden units, 16 mirrored king
+  buckets, PP3Wide pawn-pair inputs and T50416 piece-threat inputs.
+- The NGP2 head and threat bookkeeping remain on the source's portable Go
+  implementations. The carried-forward NEON kernels accelerate the NGNN
+  feature-transformer int32 rows and compact int16 accumulator operations.
+- ARMv8-A NEON is mandatory on AArch64. DotProd and i8mm are not required or
+  claimed by this build.
+- Search, move generation, model weights/layout, UCI settings and 0.6.0
+  evaluator logic are not replaced with older-source files.
+
+Validation scope
+----------------
+- Source/build constraints and shell scripts are checked locally.
+- Host Go compile and Android/ARM64 cross-compile checks are performed with a
+  temporary embed placeholder where the genuine network is not available;
+  such checks do not validate model contents or runtime evaluation.
+- GitHub Actions downloads and verifies the genuine network, then runs native
+  ARM64 differential tests and UCI startup before producing the Android ELF.
+- Physical Android device startup and chess search still require user-side
+  verification after the artifact is produced.
