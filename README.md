@@ -9,36 +9,53 @@ network that sees which pieces attack which, a faster search and Syzygy
 tablebase support. The network is embedded in the executable; no sidecar is
 needed.
 
-**How we're doing (December 25, 2026):** 0.6.0 is new and not on the CCRL lists yet. NGN 0.5.0 is ranked on CCRL Blitz,
-at 3643 ±15 from 1,028 games: 64th among single-CPU engines. On CCRL 40/15 it is
-provisionally 3548 ±54 from 56 games: about 56th, and roughly 62 Elo short of
-the top 10, which starts at 3610. Among engines written in Go it is first on
-both lists, ahead of Rodent V 1.2.
+**How we're doing (December 29, 2026):** NGN 0.6.0 is on CCRL 40/15, at 3587 ±110 from its first 12 games.
+That is provisional, and 24 Elo short of the single-CPU top 10, which starts at
+3611. It is 10th of 21 on [Ipman Chess](https://ipmanchess.yolasite.com/r9-7945hx-ai-engines.php)'s
+list of AI-assisted engines, after 9,000 games. NGN 0.5.0 is ranked on both CCRL
+lists, 65th among single-CPU engines on each: 3539 ±17 from 700 games on 40/15
+and 3641 ±15 from 1,060 games on Blitz. Among engines written in Go it is first
+on both, ahead of Rodent V 1.2.
+
+Downloads for Windows, Linux, ARM Linux and Android are on the
+[release page](https://github.com/ehrlich-b/ngn-releases/releases/tag/v0.6.0).
 
 ## Strength
 
-**CCRL Blitz.** NGN 0.5.0 (1 CPU) is ranked **#74 at 3643 ±15** from 1,028 games
-on the list computed December 22, 2026
-([engine page](https://computerchess.org.uk/404/cgi/engine_details.cgi?print=Details&each_game=0&eng=NGN%200.5.0%2064-bit)).
-That counts each engine once, by its best version. Among single-CPU engines it
-is 64th; the top 10 there starts at 3759.
-
-**CCRL 40/15.** NGN 0.5.0 (1 CPU) is listed at **3548 ±54** from its first 56
-games on the list computed December 24, 2026
+**CCRL 40/15.** NGN 0.6.0 (1 CPU) is listed at **3587 ±110** from its first 12
+games on the list computed December 29, 2026
+([engine page](https://computerchess.org.uk/4040/cgi/engine_details.cgi?print=Details&each_game=0&eng=NGN%200.6.0%2064-bit)).
+All 12 were draws, against engines rated 3581 to 3638. That is provisional; CCRL
+ranks an entry once it has 200 games. NGN 0.5.0 (1 CPU) is ranked
+**#77 at 3539 ±17** from 700 games
 ([engine page](https://computerchess.org.uk/4040/cgi/engine_details.cgi?print=Details&each_game=0&eng=NGN%200.5.0%2064-bit)).
-That is provisional; CCRL ranks an entry once it has 200 games. NGN 0.3.0
-(1 CPU) is ranked **#139-140 at 3430 ±28** from 235 games
-([engine page](https://computerchess.org.uk/4040/cgi/engine_details.cgi?print=Details&each_game=0&eng=NGN%200.3.0%2064-bit)).
+That counts each engine once, by its best version. Among single-CPU engines it
+is 65th; the top 10 there starts at 3611. NGN 0.3.0 (1 CPU) is at 3430 ±28 from
+235 games.
 
-**Where that is.** Counting each engine once, by its best version, 3548 would
-place NGN about 56th among single-CPU engines on the 40/15 list (about 70th
-counting multi-CPU builds). That is level with 2020's state of the art: on the
-same list Stockfish 11 (January 2020) is 3491 and Stockfish 12 (September 2020,
-the first Stockfish with an NNUE network) is 3542. We're still pushing.
+**CCRL Blitz.** NGN 0.5.0 (1 CPU) is ranked **#74 at 3641 ±15** from 1,060 games
+on the list computed December 25, 2026
+([engine page](https://computerchess.org.uk/404/cgi/engine_details.cgi?print=Details&each_game=0&eng=NGN%200.5.0%2064-bit)).
+Among single-CPU engines it is 65th; the top 10 there starts at 3759. 0.6.0
+isn't on this list yet.
+
+**Ipman Chess.** NGN 0.6.0 is **10th of 21** on
+[Ipman's list of AI-assisted engines](https://ipmanchess.yolasite.com/r9-7945hx-ai-engines.php)
+(December 29, 2026), counting each engine once, by its best version. It scored
+54.0% over 9,000 games at one second a move on a Ryzen 9 7945HX: 1,471 wins,
+6,771 draws and 758 losses. Its rating there is 3562, and 0.5.0's is 3469. The
+list has its own scale, so the numbers don't compare with CCRL's. Stockfish is
+first on it, at 3647.
+
+**Where that is.** On CCRL 40/15, 0.5.0's 3539 is level with 2020's state of the
+art: on the same list Stockfish 11 (January 2020) is 3491 and Stockfish 12
+(September 2020, the first Stockfish with an NNUE network) is 3542. 0.6.0's
+early 3587 would be about 31st among single-CPU engines if it held. We're still
+pushing.
 
 **Go.** NGN is the highest-rated chess engine written in Go on both CCRL Blitz
-and CCRL 40/15. On Blitz, NGN 0.5.0's 3643 ±15 is ahead of Rodent V 1.2 at
-3543 ±13. On 40/15, its 3548 ±54 is ahead of Rodent V 1.2 at 3469 ±18. The error
+and CCRL 40/15. On Blitz, NGN 0.5.0's 3641 ±15 is ahead of Rodent V 1.2 at
+3544 ±13. On 40/15, its 3539 ±17 is ahead of Rodent V 1.2 at 3469 ±18. The error
 ranges don't overlap on either list. None of the engines rated above NGN is written in Go, as
 far as their published sources show.
 
